@@ -1,0 +1,772 @@
+import json
+import sqlite3
+from typing import Optional, List
+from fastapi import FastAPI, HTTPException, Depends, Query, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+
+from database import get_db, init_db
+from pricing import (
+    haversine_distance_nm,
+    estimate_flight_time_hours,
+    calculate_quote_pricing,
+    find_fuel_stops
+)
+from auth import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    decode_access_token
+)
+from pdf_generator import generate_charter_quote_pdf
+
+app = FastAPI(
+    title="Sovereign Aero - Private Jet Charter Brokerage API",
+    description="Digital private jet charter brokerage platform with instant Haversine distance, flight-time pricing, and empty-leg marketplace.",
+    version="1.0.0"
+)
+
+# Enable CORS for local Vite frontend and general access
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+security = HTTPBearer(auto_error=False)
+
+def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+    if not credentials:
+        return None
+    token = credentials.credentials
+    payload = decode_access_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired authentication token")
+    
+    conn = get_db()
+    user = conn.execute("SELECT * FROM users WHERE user_id = ?", (payload.get("user_id"),)).fetchone()
+    conn.close()
+    if not user:
+        raise HTTPException(status_code=401, detail="User account not found")
+    return dict(user)
+
+# ----------------- PYDANTIC SCHEMAS -----------------
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class RegisterRequest(BaseModel):
+    full_name: str
+    email: str
+    password: str
+    role: str = "client"
+    company_name: Optional[str] = None
+    phone: Optional[str] = None
+
+class QuoteCalculationRequest(BaseModel):
+    origin_airport_id: int
+    destination_airport_id: int
+    aircraft_id: Optional[int] = None
+    passenger_count: int = 4
+    commission_rate: float = 0.12
+
+class CharterRequestCreate(BaseModel):
+    origin_airport_id: int
+    destination_airport_id: int
+    departure_at: str
+    return_at: Optional[str] = None
+    passenger_count: int = 4
+    preferred_category: Optional[str] = None
+    notes: Optional[str] = None
+
+class QuoteCreate(BaseModel):
+    request_id: int
+    aircraft_id: int
+    commission_rate: float = 0.12
+    status: str = "approved"
+
+class EmptyLegCreate(BaseModel):
+    aircraft_id: int
+    origin_airport_id: int
+    destination_airport_id: int
+    departure_window: str
+    available_seats: int
+    regular_price: float
+    discount_price: float
+    notes: Optional[str] = None
+
+class AircraftCreate(BaseModel):
+    tail_number: str
+    model: str
+    category: str
+    seats: int
+    range_nm: int
+    speed_knots: int
+    hourly_rate: float
+    home_base_airport_id: Optional[int] = None
+    baggage_capacity_cuft: int = 80
+    amenities: Optional[str] = "High-speed Wi-Fi, Lavatory, Executive Club Seating"
+    image_url: Optional[str] = None
+
+# ----------------- AUTH ENDPOINTS -----------------
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    conn = get_db()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (req.email.lower().strip(),)).fetchone()
+    conn.close()
+
+    if not user or not verify_password(req.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    token = create_access_token({
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "role": user["role"],
+        "full_name": user["full_name"]
+    })
+    
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "user_id": user["user_id"],
+            "full_name": user["full_name"],
+            "email": user["email"],
+            "role": user["role"],
+            "company_name": user["company_name"],
+            "phone": user["phone"]
+        }
+    }
+
+@app.post("/api/auth/register")
+def register(req: RegisterRequest):
+    if req.role not in ('client', 'operator', 'broker'):
+        raise HTTPException(status_code=400, detail="Role must be client, operator, or broker")
+    
+    conn = get_db()
+    existing = conn.execute("SELECT user_id FROM users WHERE email = ?", (req.email.lower().strip(),)).fetchone()
+    if existing:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Email is already registered")
+    
+    hashed = hash_password(req.password)
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO users (full_name, email, password_hash, role, company_name, phone)
+    VALUES (?, ?, ?, ?, ?, ?)
+    """, (req.full_name, req.email.lower().strip(), hashed, req.role, req.company_name, req.phone))
+    user_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    token = create_access_token({
+        "user_id": user_id,
+        "email": req.email,
+        "role": req.role,
+        "full_name": req.full_name
+    })
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "user_id": user_id,
+            "full_name": req.full_name,
+            "email": req.email,
+            "role": req.role,
+            "company_name": req.company_name
+        }
+    }
+
+@app.get("/api/auth/me")
+def get_me(user: Optional[dict] = Depends(get_current_user)):
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return {
+        "user_id": user["user_id"],
+        "full_name": user["full_name"],
+        "email": user["email"],
+        "role": user["role"],
+        "company_name": user["company_name"],
+        "phone": user["phone"]
+    }
+
+# ----------------- AIRPORT SEARCH ENDPOINTS -----------------
+
+@app.get("/api/airports")
+def search_airports(query: Optional[str] = Query(None, description="Search by IATA, ICAO, City, or Name")):
+    conn = get_db()
+    if not query or len(query.strip()) == 0:
+        rows = conn.execute("SELECT * FROM airports ORDER BY is_major_fbo DESC, name ASC LIMIT 30").fetchall()
+    else:
+        q = f"%{query.strip()}%"
+        rows = conn.execute("""
+        SELECT * FROM airports 
+        WHERE iata_code LIKE ? 
+           OR icao_code LIKE ? 
+           OR city LIKE ? 
+           OR name LIKE ?
+           OR country LIKE ?
+        ORDER BY 
+          CASE WHEN iata_code LIKE ? THEN 1
+               WHEN icao_code LIKE ? THEN 2
+               WHEN city LIKE ? THEN 3
+               ELSE 4 END,
+          is_major_fbo DESC
+        LIMIT 25
+        """, (q, q, q, q, q, q, q, q)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/api/airports/{airport_id}")
+def get_airport(airport_id: int):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (airport_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Airport not found")
+    return dict(row)
+
+# ----------------- AIRCRAFT CATALOG ENDPOINTS -----------------
+
+@app.get("/api/aircraft")
+def list_aircraft(
+    seats: Optional[int] = None,
+    category: Optional[str] = None,
+    max_hourly_rate: Optional[float] = None,
+    min_range: Optional[int] = None,
+    availability_status: Optional[str] = None
+):
+    conn = get_db()
+    query = """
+    SELECT a.*, ap.iata_code as home_iata, ap.city as home_city, ap.name as home_airport_name,
+           u.full_name as operator_name, u.company_name as operator_company
+    FROM aircraft a
+    LEFT JOIN airports ap ON a.home_base_airport_id = ap.airport_id
+    LEFT JOIN users u ON a.operator_id = u.user_id
+    WHERE 1=1
+    """
+    params = []
+    if seats:
+        query += " AND a.seats >= ?"
+        params.append(seats)
+    if category and category != "All":
+        query += " AND a.category = ?"
+        params.append(category)
+    if max_hourly_rate:
+        query += " AND a.hourly_rate <= ?"
+        params.append(max_hourly_rate)
+    if min_range:
+        query += " AND a.range_nm >= ?"
+        params.append(min_range)
+    if availability_status:
+        query += " AND a.availability_status = ?"
+        params.append(availability_status)
+
+    query += " ORDER BY a.hourly_rate ASC"
+    rows = conn.execute(query, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/api/aircraft/{aircraft_id}")
+def get_aircraft(aircraft_id: int):
+    conn = get_db()
+    row = conn.execute("""
+    SELECT a.*, ap.iata_code as home_iata, ap.city as home_city, ap.name as home_airport_name,
+           u.full_name as operator_name, u.company_name as operator_company
+    FROM aircraft a
+    LEFT JOIN airports ap ON a.home_base_airport_id = ap.airport_id
+    LEFT JOIN users u ON a.operator_id = u.user_id
+    WHERE a.aircraft_id = ?
+    """, (aircraft_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Aircraft not found")
+    return dict(row)
+
+@app.post("/api/aircraft")
+def create_aircraft(req: AircraftCreate, user: Optional[dict] = Depends(get_current_user)):
+    conn = get_db()
+    operator_id = user["user_id"] if user else 2
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO aircraft (
+        operator_id, tail_number, model, category, seats, range_nm, speed_knots,
+        hourly_rate, home_base_airport_id, baggage_capacity_cuft, amenities, image_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        operator_id, req.tail_number, req.model, req.category, req.seats, req.range_nm,
+        req.speed_knots, req.hourly_rate, req.home_base_airport_id, req.baggage_capacity_cuft,
+        req.amenities, req.image_url
+    ))
+    new_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"message": "Aircraft registered successfully", "aircraft_id": new_id}
+
+# ----------------- QUOTE CALCULATOR & PRICING -----------------
+
+@app.post("/api/quotes/calculate")
+def calculate_quote(req: QuoteCalculationRequest):
+    conn = get_db()
+    origin = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (req.origin_airport_id,)).fetchone()
+    dest = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (req.destination_airport_id,)).fetchone()
+
+    if not origin or not dest:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Origin or Destination airport not found")
+
+    origin_dict = dict(origin)
+    dest_dict = dict(dest)
+
+    distance_nm = haversine_distance_nm(
+        origin_dict["latitude"], origin_dict["longitude"],
+        dest_dict["latitude"], dest_dict["longitude"]
+    )
+
+    all_airports = [dict(r) for r in conn.execute("SELECT * FROM airports").fetchall()]
+
+    quotes_by_aircraft = []
+    # If specific aircraft selected, calculate for that aircraft; otherwise calculate options across categories
+    aircraft_query = "SELECT * FROM aircraft"
+    params = []
+    if req.aircraft_id:
+        aircraft_query += " WHERE aircraft_id = ?"
+        params.append(req.aircraft_id)
+    else:
+        aircraft_query += " WHERE seats >= ? AND availability_status = 'available'"
+        params.append(req.passenger_count)
+
+    aircraft_rows = conn.execute(aircraft_query, params).fetchall()
+    conn.close()
+
+    for ac in aircraft_rows:
+        ac_dict = dict(ac)
+        fuel_stops = find_fuel_stops(origin_dict, dest_dict, ac_dict["range_nm"], all_airports)
+        
+        # Total distance if fuel stops are required
+        total_distance_nm = distance_nm
+        if fuel_stops:
+            leg1 = haversine_distance_nm(origin_dict["latitude"], origin_dict["longitude"], fuel_stops[0]["latitude"], fuel_stops[0]["longitude"])
+            leg2 = haversine_distance_nm(fuel_stops[0]["latitude"], fuel_stops[0]["longitude"], dest_dict["latitude"], dest_dict["longitude"])
+            total_distance_nm = round(leg1 + leg2, 1)
+
+        flight_time_h = estimate_flight_time_hours(
+            total_distance_nm, 
+            ac_dict["speed_knots"],
+            takeoff_landing_buffer_hours=0.5 + (0.75 * len(fuel_stops))
+        )
+
+        pricing = calculate_quote_pricing(
+            distance_nm=total_distance_nm,
+            flight_time_hours=flight_time_h,
+            hourly_rate=ac_dict["hourly_rate"],
+            commission_rate=req.commission_rate,
+            num_fuel_stops=len(fuel_stops)
+        )
+
+        quotes_by_aircraft.append({
+            "aircraft": ac_dict,
+            "origin": origin_dict,
+            "destination": dest_dict,
+            "direct_distance_nm": distance_nm,
+            "route_distance_nm": total_distance_nm,
+            "fuel_stops_required": len(fuel_stops) > 0,
+            "fuel_stops": fuel_stops,
+            "flight_time_hours": flight_time_h,
+            "pricing": pricing
+        })
+
+    # Sort by total price
+    quotes_by_aircraft.sort(key=lambda x: x["pricing"]["total_price"])
+
+    return {
+        "origin": origin_dict,
+        "destination": dest_dict,
+        "direct_distance_nm": distance_nm,
+        "options_count": len(quotes_by_aircraft),
+        "options": quotes_by_aircraft
+    }
+
+# ----------------- CHARTER REQUESTS & BOOKING WORKFLOW -----------------
+
+@app.get("/api/charter-requests")
+def list_charter_requests(user: Optional[dict] = Depends(get_current_user)):
+    conn = get_db()
+    query = """
+    SELECT r.*,
+           o.name as origin_name, o.city as origin_city, o.iata_code as origin_iata, o.icao_code as origin_icao,
+           o.latitude as origin_lat, o.longitude as origin_lon,
+           d.name as dest_name, d.city as dest_city, d.iata_code as dest_iata, d.icao_code as dest_icao,
+           d.latitude as dest_lat, d.longitude as dest_lon,
+           u.full_name as client_name, u.email as client_email, u.company_name as client_company,
+           (SELECT COUNT(*) FROM quotes q WHERE q.request_id = r.request_id) as quotes_count
+    FROM charter_requests r
+    JOIN airports o ON r.origin_airport_id = o.airport_id
+    JOIN airports d ON r.destination_airport_id = d.airport_id
+    JOIN users u ON r.client_id = u.user_id
+    """
+    params = []
+    # If logged in as client, only see client's requests. If broker or operator, see all.
+    if user and user["role"] == "client":
+        query += " WHERE r.client_id = ?"
+        params.append(user["user_id"])
+
+    query += " ORDER BY r.request_id DESC"
+    rows = conn.execute(query, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/api/charter-requests/{request_id}")
+def get_charter_request(request_id: int):
+    conn = get_db()
+    row = conn.execute("""
+    SELECT r.*,
+           o.name as origin_name, o.city as origin_city, o.iata_code as origin_iata, o.icao_code as origin_icao,
+           o.latitude as origin_lat, o.longitude as origin_lon,
+           d.name as dest_name, d.city as dest_city, d.iata_code as dest_iata, d.icao_code as dest_icao,
+           d.latitude as dest_lat, d.longitude as dest_lon,
+           u.full_name as client_name, u.email as client_email, u.company_name as client_company, u.phone as client_phone
+    FROM charter_requests r
+    JOIN airports o ON r.origin_airport_id = o.airport_id
+    JOIN airports d ON r.destination_airport_id = d.airport_id
+    JOIN users u ON r.client_id = u.user_id
+    WHERE r.request_id = ?
+    """, (request_id,)).fetchone()
+
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Charter request not found")
+
+    quotes = conn.execute("""
+    SELECT q.*, a.model as aircraft_model, a.category as aircraft_category, a.tail_number,
+           a.seats as aircraft_seats, a.hourly_rate as aircraft_hourly_rate, a.image_url as aircraft_image_url,
+           b.full_name as broker_name
+    FROM quotes q
+    JOIN aircraft a ON q.aircraft_id = a.aircraft_id
+    LEFT JOIN users b ON q.broker_id = b.user_id
+    WHERE q.request_id = ?
+    ORDER BY q.quote_id DESC
+    """, (request_id,)).fetchall()
+    conn.close()
+
+    req_data = dict(row)
+    req_data["quotes"] = [dict(q) for q in quotes]
+    return req_data
+
+@app.post("/api/charter-requests")
+def create_charter_request(req: CharterRequestCreate, user: Optional[dict] = Depends(get_current_user)):
+    conn = get_db()
+    client_id = user["user_id"] if user else 1  # Default to Alexandre Mercer client if anonymous
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO charter_requests (
+        client_id, origin_airport_id, destination_airport_id, departure_at,
+        return_at, passenger_count, preferred_category, status, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+    """, (
+        client_id, req.origin_airport_id, req.destination_airport_id, req.departure_at,
+        req.return_at, req.passenger_count, req.preferred_category, req.notes
+    ))
+    new_request_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"message": "Charter request submitted successfully", "request_id": new_request_id}
+
+@app.put("/api/charter-requests/{request_id}/status")
+def update_charter_request_status(request_id: int, status_update: dict):
+    new_status = status_update.get("status")
+    if new_status not in ('pending', 'quoted', 'confirmed', 'completed', 'cancelled'):
+        raise HTTPException(status_code=400, detail="Invalid status transition")
+    
+    conn = get_db()
+    conn.execute("UPDATE charter_requests SET status = ? WHERE request_id = ?", (new_status, request_id))
+    conn.commit()
+    conn.close()
+    return {"message": f"Request status updated to {new_status}", "request_id": request_id, "status": new_status}
+
+# ----------------- QUOTES & BROKER APPROVALS -----------------
+
+@app.get("/api/quotes")
+def list_quotes():
+    conn = get_db()
+    quotes = conn.execute("""
+    SELECT q.*,
+           r.departure_at, r.passenger_count, r.status as request_status,
+           o.city as origin_city, o.iata_code as origin_iata,
+           d.city as dest_city, d.iata_code as dest_iata,
+           a.model as aircraft_model, a.category as aircraft_category, a.tail_number,
+           u.full_name as client_name, b.full_name as broker_name
+    FROM quotes q
+    JOIN charter_requests r ON q.request_id = r.request_id
+    JOIN airports o ON r.origin_airport_id = o.airport_id
+    JOIN airports d ON r.destination_airport_id = d.airport_id
+    JOIN aircraft a ON q.aircraft_id = a.aircraft_id
+    JOIN users u ON r.client_id = u.user_id
+    LEFT JOIN users b ON q.broker_id = b.user_id
+    ORDER BY q.quote_id DESC
+    """).fetchall()
+    conn.close()
+    return [dict(q) for q in quotes]
+
+@app.post("/api/quotes")
+def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_user)):
+    conn = get_db()
+    req_row = conn.execute("SELECT * FROM charter_requests WHERE request_id = ?", (quote.request_id,)).fetchone()
+    ac_row = conn.execute("SELECT * FROM aircraft WHERE aircraft_id = ?", (quote.aircraft_id,)).fetchone()
+
+    if not req_row or not ac_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Request or Aircraft not found")
+
+    origin = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (req_row["origin_airport_id"],)).fetchone()
+    dest = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (req_row["destination_airport_id"],)).fetchone()
+    all_airports = [dict(r) for r in conn.execute("SELECT * FROM airports").fetchall()]
+
+    dist = haversine_distance_nm(origin["latitude"], origin["longitude"], dest["latitude"], dest["longitude"])
+    fuel_stops = find_fuel_stops(dict(origin), dict(dest), ac_row["range_nm"], all_airports)
+
+    flight_time_h = estimate_flight_time_hours(dist, ac_row["speed_knots"], 0.5 + (0.75 * len(fuel_stops)))
+    pricing = calculate_quote_pricing(dist, flight_time_h, ac_row["hourly_rate"], quote.commission_rate, len(fuel_stops))
+
+    broker_id = user["user_id"] if user and user["role"] == "broker" else 3
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO quotes (
+        request_id, aircraft_id, broker_id, distance_nm, flight_time_hours,
+        base_price, commission_amount, commission_rate, total_price,
+        fuel_stops, status, approved_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    """, (
+        quote.request_id, quote.aircraft_id, broker_id, dist, flight_time_h,
+        pricing["base_price"], pricing["commission_amount"], quote.commission_rate,
+        pricing["total_price"], json.dumps(fuel_stops), quote.status
+    ))
+    quote_id = cursor.lastrowid
+    
+    # Auto-update request status to 'quoted'
+    conn.execute("UPDATE charter_requests SET status = 'quoted' WHERE request_id = ?", (quote.request_id,))
+    conn.commit()
+    conn.close()
+
+    return {"message": "Quote prepared and generated", "quote_id": quote_id}
+
+@app.put("/api/quotes/{quote_id}/approve")
+def approve_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)):
+    conn = get_db()
+    broker_id = user["user_id"] if user else 3
+    conn.execute("""
+    UPDATE quotes 
+    SET status = 'approved', broker_id = ?, approved_at = CURRENT_TIMESTAMP 
+    WHERE quote_id = ?
+    """, (broker_id, quote_id))
+    
+    quote_row = conn.execute("SELECT request_id FROM quotes WHERE quote_id = ?", (quote_id,)).fetchone()
+    if quote_row:
+        conn.execute("UPDATE charter_requests SET status = 'quoted' WHERE request_id = ?", (quote_row["request_id"],))
+
+    conn.commit()
+    conn.close()
+    return {"message": "Quote approved by broker", "quote_id": quote_id}
+
+@app.put("/api/quotes/{quote_id}/accept")
+def accept_quote(quote_id: int):
+    conn = get_db()
+    quote_row = conn.execute("SELECT * FROM quotes WHERE quote_id = ?", (quote_id,)).fetchone()
+    if not quote_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quote not found")
+
+    conn.execute("UPDATE quotes SET status = 'accepted' WHERE quote_id = ?", (quote_id,))
+    conn.execute("UPDATE charter_requests SET status = 'confirmed' WHERE request_id = ?", (quote_row["request_id"],))
+    conn.commit()
+    conn.close()
+    return {"message": "Quote accepted. Booking status updated to CONFIRMED.", "quote_id": quote_id}
+
+# ----------------- PDF QUOTE DOWNLOAD -----------------
+
+@app.get("/api/quotes/{quote_id}/pdf")
+def download_quote_pdf(quote_id: int):
+    conn = get_db()
+    quote = conn.execute("""
+    SELECT q.*,
+           r.departure_at, r.passenger_count, r.notes as request_notes,
+           o.name as origin_name, o.city as origin_city, o.country as origin_country, o.iata_code as origin_iata, o.icao_code as origin_icao,
+           d.name as dest_name, d.city as dest_city, d.country as dest_country, d.iata_code as dest_iata, d.icao_code as dest_icao,
+           a.model as aircraft_model, a.category as aircraft_category, a.tail_number,
+           a.seats as aircraft_seats, a.range_nm as aircraft_range, a.speed_knots as aircraft_speed,
+           a.hourly_rate as aircraft_hourly_rate, a.amenities as aircraft_amenities,
+           u.full_name as client_name, u.email as client_email, u.company_name as client_company
+    FROM quotes q
+    JOIN charter_requests r ON q.request_id = r.request_id
+    JOIN airports o ON r.origin_airport_id = o.airport_id
+    JOIN airports d ON r.destination_airport_id = d.airport_id
+    JOIN aircraft a ON q.aircraft_id = a.aircraft_id
+    JOIN users u ON r.client_id = u.user_id
+    WHERE q.quote_id = ?
+    """, (quote_id,)).fetchone()
+    conn.close()
+
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+
+    fuel_stops = []
+    try:
+        if quote["fuel_stops"]:
+            fuel_stops = json.loads(quote["fuel_stops"])
+    except Exception:
+        fuel_stops = []
+
+    quote_dict = {
+        "quote_id": quote["quote_id"],
+        "client_name": quote["client_name"],
+        "departure_at": quote["departure_at"],
+        "passenger_count": quote["passenger_count"],
+        "distance_nm": quote["distance_nm"],
+        "flight_time_hours": quote["flight_time_hours"],
+        "base_price": quote["base_price"],
+        "commission_amount": quote["commission_amount"],
+        "commission_rate": quote["commission_rate"],
+        "total_price": quote["total_price"],
+        "status": quote["status"],
+        "approved_at": quote["approved_at"],
+        "origin": {
+            "name": quote["origin_name"],
+            "city": quote["origin_city"],
+            "country": quote["origin_country"],
+            "iata_code": quote["origin_iata"],
+            "icao_code": quote["origin_icao"]
+        },
+        "destination": {
+            "name": quote["dest_name"],
+            "city": quote["dest_city"],
+            "country": quote["dest_country"],
+            "iata_code": quote["dest_iata"],
+            "icao_code": quote["dest_icao"]
+        },
+        "aircraft": {
+            "model": quote["aircraft_model"],
+            "category": quote["aircraft_category"],
+            "tail_number": quote["tail_number"],
+            "seats": quote["aircraft_seats"],
+            "range_nm": quote["aircraft_range"],
+            "speed_knots": quote["aircraft_speed"],
+            "hourly_rate": quote["aircraft_hourly_rate"],
+            "amenities": quote["aircraft_amenities"]
+        },
+        "fuel_stops": fuel_stops
+    }
+
+    pdf_bytes = generate_charter_quote_pdf(quote_dict)
+    filename = f"Sovereign_Charter_Quote_QUO{quote_id:04d}.pdf"
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+# ----------------- EMPTY-LEGS MARKETPLACE -----------------
+
+@app.get("/api/empty-legs")
+def list_empty_legs(
+    origin_city: Optional[str] = None,
+    dest_city: Optional[str] = None,
+    min_seats: Optional[int] = None,
+    max_price: Optional[float] = None
+):
+    conn = get_db()
+    query = """
+    SELECT el.*,
+           o.name as origin_name, o.city as origin_city, o.iata_code as origin_iata, o.icao_code as origin_icao,
+           o.latitude as origin_lat, o.longitude as origin_lon,
+           d.name as dest_name, d.city as dest_city, d.iata_code as dest_iata, d.icao_code as dest_icao,
+           d.latitude as dest_lat, d.longitude as dest_lon,
+           a.model as aircraft_model, a.category as aircraft_category, a.tail_number,
+           a.seats as aircraft_seats, a.image_url as aircraft_image_url,
+           u.full_name as operator_name, u.company_name as operator_company
+    FROM empty_legs el
+    JOIN airports o ON el.origin_airport_id = o.airport_id
+    JOIN airports d ON el.destination_airport_id = d.airport_id
+    JOIN aircraft a ON el.aircraft_id = a.aircraft_id
+    JOIN users u ON el.operator_id = u.user_id
+    WHERE el.status = 'available'
+    """
+    params = []
+    if origin_city:
+        query += " AND (o.city LIKE ? OR o.iata_code LIKE ?)"
+        params.extend([f"%{origin_city}%", f"%{origin_city}%"])
+    if dest_city:
+        query += " AND (d.city LIKE ? OR d.iata_code LIKE ?)"
+        params.extend([f"%{dest_city}%", f"%{dest_city}%"])
+    if min_seats:
+        query += " AND el.available_seats >= ?"
+        params.append(min_seats)
+    if max_price:
+        query += " AND el.discount_price <= ?"
+        params.append(max_price)
+
+    query += " ORDER BY el.discount_price ASC"
+    rows = conn.execute(query, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.post("/api/empty-legs")
+def create_empty_leg(deal: EmptyLegCreate, user: Optional[dict] = Depends(get_current_user)):
+    conn = get_db()
+    operator_id = user["user_id"] if user else 2
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO empty_legs (
+        operator_id, aircraft_id, origin_airport_id, destination_airport_id,
+        departure_window, available_seats, regular_price, discount_price, status, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'available', ?)
+    """, (
+        operator_id, deal.aircraft_id, deal.origin_airport_id, deal.destination_airport_id,
+        deal.departure_window, deal.available_seats, deal.regular_price, deal.discount_price, deal.notes
+    ))
+    new_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"message": "Empty-leg deal published successfully", "empty_leg_id": new_id}
+
+@app.put("/api/empty-legs/{deal_id}/book")
+def book_empty_leg(deal_id: int):
+    conn = get_db()
+    conn.execute("UPDATE empty_legs SET status = 'booked' WHERE empty_leg_id = ?", (deal_id,))
+    conn.commit()
+    conn.close()
+    return {"message": "Empty-leg flight successfully reserved!", "empty_leg_id": deal_id}
+
+# ----------------- ANALYTICS & DASHBOARD STATS -----------------
+
+@app.get("/api/stats")
+def get_dashboard_stats():
+    conn = get_db()
+    total_requests = conn.execute("SELECT COUNT(*) FROM charter_requests").fetchone()[0]
+    pending_requests = conn.execute("SELECT COUNT(*) FROM charter_requests WHERE status = 'pending'").fetchone()[0]
+    confirmed_bookings = conn.execute("SELECT COUNT(*) FROM charter_requests WHERE status = 'confirmed'").fetchone()[0]
+    total_aircraft = conn.execute("SELECT COUNT(*) FROM aircraft").fetchone()[0]
+    active_empty_legs = conn.execute("SELECT COUNT(*) FROM empty_legs WHERE status = 'available'").fetchone()[0]
+    total_revenue = conn.execute("SELECT SUM(total_price) FROM quotes WHERE status IN ('accepted', 'approved')").fetchone()[0] or 0.0
+    total_commission = conn.execute("SELECT SUM(commission_amount) FROM quotes WHERE status IN ('accepted', 'approved')").fetchone()[0] or 0.0
+    conn.close()
+
+    return {
+        "total_requests": total_requests,
+        "pending_requests": pending_requests,
+        "confirmed_bookings": confirmed_bookings,
+        "total_aircraft": total_aircraft,
+        "active_empty_legs": active_empty_legs,
+        "total_revenue": round(total_revenue, 2),
+        "total_commission": round(total_commission, 2)
+    }
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

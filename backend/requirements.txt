@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+reportlab
+python-jose
+passlib
+bcrypt
+python-multipart
