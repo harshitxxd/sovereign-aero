@@ -1,22 +1,30 @@
 import hashlib
 import hmac
 import time
+import os
+import secrets
 from typing import Optional, Dict
 
-# Secret key for JWT signing
-SECRET_KEY = "sovereign-apex-luxury-private-jet-brokerage-key-2026"
+# Secret key for JWT signing. Set this in the environment for every deployment.
+SECRET_KEY = os.getenv("SOVEREIGN_JWT_SECRET", "development-only-change-this-secret")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
 def hash_password(password: str) -> str:
-    """
-    Secure password hash using SHA-256 with project salt for deterministic testability.
-    """
-    salt = "apex_charter_salt_v1"
-    return hashlib.sha256((salt + password).encode('utf-8')).hexdigest()
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${salt}${digest.hex()}"
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return hash_password(plain_password) == hashed_password
+    if hashed_password.startswith("pbkdf2_sha256$"):
+        _, salt, expected = hashed_password.split("$", 2)
+        digest = hashlib.pbkdf2_hmac("sha256", plain_password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+        return hmac.compare_digest(digest.hex(), expected)
+
+    # Accept legacy demo hashes once, allowing existing databases to remain usable.
+    legacy_salt = "apex_charter_salt_v1"
+    legacy = hashlib.sha256((legacy_salt + plain_password).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(legacy, hashed_password)
 
 # Lightweight standard JWT implementation to avoid any system library variance
 import json

@@ -1,11 +1,26 @@
+import heapq
 import math
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict
 
 EARTH_RADIUS_NM = 3440.065  # Nautical Miles
 
+# Average fuel burn (gallons/hour) by aircraft category for CO2 estimation
+CATEGORY_FUEL_BURN_GPH = {
+    "Turboprop": 95.0,
+    "Light Jet": 165.0,
+    "Midsize Jet": 240.0,
+    "Super Midsize": 310.0,
+    "Heavy Jet": 420.0,
+    "Ultra Long Range": 490.0,
+}
+
+# ~9.57 kg CO2 per gallon of Jet-A fuel
+KG_CO2_PER_GALLON = 9.57
+
+
 def haversine_distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """
-    Calculate the great-circle distance between two points on the Earth 
+    Calculate the great-circle distance between two points on the Earth
     surface using the Haversine formula in Nautical Miles (NM).
     """
     phi1 = math.radians(lat1)
@@ -15,54 +30,77 @@ def haversine_distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) ->
 
     a = math.sin(delta_phi / 2.0) ** 2 + \
         math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0) ** 2
-    
-    # Bound `a` against precision overflow
+
     a = min(1.0, max(0.0, a))
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
 
     distance = EARTH_RADIUS_NM * c
     return round(distance, 1)
 
+
 def estimate_flight_time_hours(distance_nm: float, speed_knots: int, takeoff_landing_buffer_hours: float = 0.5) -> float:
     """
-    Estimate flight time: (Distance / Cruise Speed) + 30 minutes buffer for ATC routing, taxi, climb and descent.
+    Estimate flight time: (Distance / Cruise Speed) + buffer for ATC routing, taxi, climb and descent.
     """
     if speed_knots <= 0:
-        speed_knots = 450  # fallback cruise speed
+        speed_knots = 450
     raw_time = distance_nm / speed_knots
     total_time = raw_time + takeoff_landing_buffer_hours
     return round(total_time, 2)
+
+
+def estimate_co2_metrics(flight_time_hours: float, category: str) -> Dict[str, float]:
+    """
+    Estimate Jet-A fuel consumption, metric tonnes of CO2, and voluntary carbon offset cost ($25/tonne).
+    """
+    gph = CATEGORY_FUEL_BURN_GPH.get(category, 260.0)
+    fuel_gallons = round(flight_time_hours * gph, 1)
+    co2_tonnes = round((fuel_gallons * KG_CO2_PER_GALLON) / 1000.0, 2)
+    offset_cost_usd = round(co2_tonnes * 25.0, 2)
+    return {
+        "fuel_gallons": fuel_gallons,
+        "co2_tonnes": co2_tonnes,
+        "offset_cost_usd": offset_cost_usd,
+    }
+
 
 def calculate_quote_pricing(
     distance_nm: float,
     flight_time_hours: float,
     hourly_rate: float,
     commission_rate: float = 0.12,
-    num_fuel_stops: int = 0
+    num_fuel_stops: int = 0,
+    round_trip: bool = False,
 ) -> Dict[str, float]:
     """
     Calculate base charter price, broker commission, and total price.
+    Supports one-way and round-trip itineraries.
     """
-    flight_cost = flight_time_hours * hourly_rate
-    # Fixed FBO, landing, and ground handling allowance ($1,250 base + $1,100 per fuel stop)
-    landing_handling_fee = 1250.0 + (num_fuel_stops * 1100.0)
-    # Crew per diem & operational allowance
-    crew_allowance = 450.0
-    
+    legs_multiplier = 2 if round_trip else 1
+    total_hours = round(flight_time_hours * legs_multiplier, 2)
+    flight_cost = total_hours * hourly_rate
+
+    # Fixed FBO, landing, and ground handling allowance ($1,250 base per leg + $1,100 per fuel stop)
+    landing_handling_fee = (1250.0 * legs_multiplier) + (num_fuel_stops * legs_multiplier * 1100.0)
+    # Crew per diem & overnight layover allowance for round-trips
+    crew_allowance = 450.0 + (650.0 if round_trip else 0.0)
+
     base_price = round(flight_cost + landing_handling_fee + crew_allowance, 2)
     commission_amount = round(base_price * commission_rate, 2)
     total_price = round(base_price + commission_amount, 2)
 
     return {
-        "flight_time_hours": flight_time_hours,
+        "flight_time_hours": total_hours,
         "flight_cost": round(flight_cost, 2),
         "landing_handling_fee": round(landing_handling_fee, 2),
         "crew_allowance": round(crew_allowance, 2),
         "base_price": base_price,
         "commission_rate": commission_rate,
         "commission_amount": commission_amount,
-        "total_price": total_price
+        "total_price": total_price,
+        "round_trip": round_trip,
     }
+
 
 def find_fuel_stops(
     origin: Dict,
@@ -71,8 +109,9 @@ def find_fuel_stops(
     candidate_airports: List[Dict]
 ) -> List[Dict]:
     """
-    If direct distance exceeds aircraft usable range (safety buffer 90% of max range),
-    find optimal intermediate fuel stop(s) that minimize detour distance.
+    If direct distance exceeds aircraft usable range (90% safety buffer),
+    use Dijkstra's shortest-path algorithm over candidate FBO airports to find
+    the minimum-distance sequence of technical refueling stops (1, 2, or more legs).
     """
     direct_dist = haversine_distance_nm(
         origin["latitude"], origin["longitude"],
@@ -81,45 +120,58 @@ def find_fuel_stops(
 
     safe_range = aircraft_range_nm * 0.90
     if direct_dist <= safe_range:
-        return []  # No fuel stop needed
+        return []
 
-    # One stop evaluation:
-    best_stop = None
-    min_detour = float("inf")
+    filtered_candidates = [
+        a for a in candidate_airports
+        if a.get("airport_id") not in (origin.get("airport_id"), destination.get("airport_id"))
+        and a.get("icao_code") not in (origin.get("icao_code"), destination.get("icao_code"))
+    ]
 
-    for airport in candidate_airports:
-        # Exclude origin and destination
-        if airport.get("airport_id") in (origin.get("airport_id"), destination.get("airport_id")):
+    # Nodes: 0 = origin, 1..N = candidates, N+1 = destination
+    nodes = [origin] + filtered_candidates + [destination]
+    dest_idx = len(nodes) - 1
+
+    # Dijkstra: (total_dist, stop_count, current_idx, path_indices)
+    pq = [(0.0, 0, 0, [0])]
+    best_cost = {0: 0.0}
+
+    while pq:
+        total_dist, stop_count, u, path = heapq.heappop(pq)
+        if u == dest_idx:
+            stop_indices = path[1:-1]
+            stops = []
+            for idx_pos, node_idx in enumerate(stop_indices):
+                prev_node = nodes[path[idx_pos]]
+                curr_node = nodes[node_idx]
+                leg_d = haversine_distance_nm(
+                    prev_node["latitude"], prev_node["longitude"],
+                    curr_node["latitude"], curr_node["longitude"]
+                )
+                stops.append({
+                    **curr_node,
+                    "leg_distance_nm": leg_d,
+                    "stop_type": f"Technical Fuel Stop {idx_pos + 1}" if len(stop_indices) > 1 else "Technical Fuel Stop",
+                })
+            return stops
+
+        if total_dist > best_cost.get(u, float("inf")):
             continue
-        if airport.get("icao_code") in (origin.get("icao_code"), destination.get("icao_code")):
-            continue
 
-        d1 = haversine_distance_nm(
-            origin["latitude"], origin["longitude"],
-            airport["latitude"], airport["longitude"]
-        )
-        d2 = haversine_distance_nm(
-            airport["latitude"], airport["longitude"],
-            destination["latitude"], destination["longitude"]
-        )
+        u_node = nodes[u]
+        for v in range(1, dest_idx + 1):
+            if v in path:
+                continue
+            v_node = nodes[v]
+            edge_dist = haversine_distance_nm(
+                u_node["latitude"], u_node["longitude"],
+                v_node["latitude"], v_node["longitude"]
+            )
+            if edge_dist <= safe_range:
+                # Slight penalty per stop (15 NM equivalent) prefers fewer stops on near-ties
+                new_cost = total_dist + edge_dist + (15.0 if v != dest_idx else 0.0)
+                if new_cost < best_cost.get(v, float("inf")):
+                    best_cost[v] = new_cost
+                    heapq.heappush(pq, (new_cost, stop_count + (1 if v != dest_idx else 0), v, path + [v]))
 
-        # Check if both legs are within safe range
-        if d1 <= safe_range and d2 <= safe_range:
-            total_route = d1 + d2
-            detour = total_route - direct_dist
-            if detour < min_detour:
-                min_detour = detour
-                best_stop = {
-                    **airport,
-                    "leg1_distance_nm": d1,
-                    "leg2_distance_nm": d2,
-                    "detour_nm": round(detour, 1),
-                    "stop_type": "Technical Fuel Stop"
-                }
-
-    if best_stop:
-        return [best_stop]
-    
-    # If 1 stop is still not enough for extreme distance, find 2 stops
-    # (e.g. London to Sydney on a Light Jet)
     return []

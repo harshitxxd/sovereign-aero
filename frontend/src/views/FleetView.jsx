@@ -9,9 +9,9 @@ import {
   ArrowRight,
   Filter
 } from 'lucide-react';
-import { api } from '../api';
+import { api, formatMoney } from '../api';
 
-export default function FleetView({ onSelectJetForQuote }) {
+export default function FleetView({ onSelectJetForQuote, currency = "USD" }) {
   const [aircraftList, setAircraftList] = useState([]);
   const [loading, setLoading] = useState(true);
   
@@ -240,7 +240,7 @@ export default function FleetView({ onSelectJetForQuote }) {
                   <div>
                     <span className="text-[10px] uppercase text-slate-400 tracking-wider block">Base Hourly Rate</span>
                     <span className="font-luxury font-bold text-xl gold-gradient-text">
-                      ${jet.hourly_rate.toLocaleString()} <span className="text-xs font-sans text-slate-400 font-normal">/ hr</span>
+                      {formatMoney(jet.hourly_rate, currency)} <span className="text-xs font-sans text-slate-400 font-normal">/ hr</span>
                     </span>
                   </div>
 

@@ -6,37 +6,57 @@ import {
   FileText,
   Download,
   CheckCircle,
-  Clock,
   Plane,
-  Sliders,
-  Filter,
-  ArrowRight,
-  Eye,
-  AlertTriangle
+  UserCheck
 } from 'lucide-react';
-import { api } from '../api';
+import { api, formatMoney } from '../api';
 
-export default function BrokerDashboard() {
+export default function BrokerDashboard({ currency = "USD" }) {
   const [stats, setStats] = useState(null);
   const [requests, setRequests] = useState([]);
   const [quotes, setQuotes] = useState([]);
   const [aircraftList, setAircraftList] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [usersList, setUsersList] = useState([]);
   const [filterStatus, setFilterStatus] = useState('all');
 
   // Prepare Quote Modal State
   const [selectedReq, setSelectedReq] = useState(null);
   const [chosenAircraftId, setChosenAircraftId] = useState('');
   const [commissionRate, setCommissionRate] = useState(0.12);
+  const [previewCalc, setPreviewCalc] = useState(null);
   const [submittingQuote, setSubmittingQuote] = useState(false);
   const [actionSuccess, setActionSuccess] = useState(null);
+  const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
     loadAll();
   }, []);
 
+  // Live quote preview whenever modal request, aircraft, or commission changes
+  useEffect(() => {
+    const fetchPreview = async () => {
+      if (!selectedReq || !chosenAircraftId) {
+        setPreviewCalc(null);
+        return;
+      }
+      try {
+        const res = await api.calculateQuote({
+          origin_airport_id: selectedReq.origin_airport_id,
+          destination_airport_id: selectedReq.destination_airport_id,
+          aircraft_id: parseInt(chosenAircraftId, 10),
+          passenger_count: selectedReq.passenger_count,
+          commission_rate: parseFloat(commissionRate),
+          round_trip: Boolean(selectedReq.return_at),
+        });
+        setPreviewCalc(res.options?.[0] || null);
+      } catch {
+        setPreviewCalc(null);
+      }
+    };
+    fetchPreview();
+  }, [selectedReq, chosenAircraftId, commissionRate]);
+
   const loadAll = async () => {
-    setLoading(true);
     try {
       const [statsData, reqsData, quotesData, planesData] = await Promise.all([
         api.getStats(),
@@ -51,20 +71,38 @@ export default function BrokerDashboard() {
       if (planesData.length > 0 && !chosenAircraftId) {
         setChosenAircraftId(planesData[0].aircraft_id);
       }
+
+      // Fetch users list if authenticated as broker
+      try {
+        const usersData = await api.getUsers();
+        setUsersList(usersData);
+      } catch {
+        setUsersList([]);
+      }
     } catch (err) {
       console.error(err);
-    } finally {
-      setLoading(false);
     }
   };
 
   const handleStatusChange = async (requestId, newStatus) => {
+    setActionError(null);
     try {
       await api.updateRequestStatus(requestId, newStatus);
       setActionSuccess(`Request #${requestId} status shifted to ${newStatus.toUpperCase()}`);
       loadAll();
     } catch (err) {
-      alert("Failed to update status: " + err.message);
+      setActionError("Failed to update status: " + err.message);
+    }
+  };
+
+  const handleUserStatusChange = async (userId, newStatus) => {
+    setActionError(null);
+    try {
+      await api.updateUserStatus(userId, newStatus);
+      setActionSuccess(`Account #${userId} verification status updated to ${newStatus.toUpperCase()}.`);
+      loadAll();
+    } catch (err) {
+      setActionError("Failed to update user status: " + err.message);
     }
   };
 
@@ -73,18 +111,20 @@ export default function BrokerDashboard() {
     if (!selectedReq || !chosenAircraftId) return;
 
     setSubmittingQuote(true);
+    setActionError(null);
     try {
       await api.createQuote({
         request_id: selectedReq.request_id,
-        aircraft_id: parseInt(chosenAircraftId),
+        aircraft_id: parseInt(chosenAircraftId, 10),
         commission_rate: parseFloat(commissionRate),
-        status: "approved"
+        status: "approved",
+        round_trip: Boolean(selectedReq.return_at),
       });
       setSelectedReq(null);
       setActionSuccess("Quote successfully prepared, margin locked, and approved for client review!");
       loadAll();
     } catch (err) {
-      alert("Failed to prepare quote: " + err.message);
+      setActionError("Failed to prepare quote: " + err.message);
     } finally {
       setSubmittingQuote(false);
     }
@@ -105,10 +145,10 @@ export default function BrokerDashboard() {
             Broker / Admin Operations Desk
           </span>
           <h1 className="text-3xl font-luxury font-bold text-white tracking-wide">
-            Brokerage Command Terminal & Quote Approvals
+            Brokerage Command Terminal &amp; Quote Approvals
           </h1>
           <p className="text-slate-300 text-sm mt-1">
-            Review inbound client missions, set custom commission margins, verify operator availability, and authorize legally-binding quotes.
+            Review inbound client missions, adjust commission margins with live pricing previews, verify operators, and authorize quotes.
           </p>
         </div>
 
@@ -126,6 +166,13 @@ export default function BrokerDashboard() {
             {actionSuccess}
           </span>
           <button onClick={() => setActionSuccess(null)} className="text-slate-400 hover:text-white">✕</button>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="bg-red-500/10 border border-red-500/40 p-4 rounded-xl text-red-300 text-xs flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="text-red-400 hover:text-white">✕</button>
         </div>
       )}
 
@@ -155,7 +202,7 @@ export default function BrokerDashboard() {
             <DollarSign className="w-4 h-4 text-gold-400" />
           </div>
           <div className="text-3xl font-luxury font-bold text-white">
-            ${stats?.total_revenue?.toLocaleString() || 0}
+            {formatMoney(stats?.total_revenue || 0, currency)}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">Approved flight bookings</div>
         </div>
@@ -166,7 +213,7 @@ export default function BrokerDashboard() {
             <TrendingUp className="w-4 h-4 text-gold-400" />
           </div>
           <div className="text-3xl font-luxury font-bold gold-gradient-text">
-            ${stats?.total_commission?.toLocaleString() || 0}
+            {formatMoney(stats?.total_commission || 0, currency)}
           </div>
           <div className="text-[11px] text-gold-400 mt-1">Net broker profit</div>
         </div>
@@ -177,7 +224,7 @@ export default function BrokerDashboard() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-navy-850 pb-4">
           <div>
             <h2 className="font-luxury font-bold text-lg text-white">
-              Client Charter Requests & Pipeline Management
+              Client Charter Requests &amp; Pipeline Management
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Review mission itineraries, configure commission margins, and advance statuses: Pending ➔ Quoted ➔ Confirmed ➔ Completed
@@ -207,7 +254,7 @@ export default function BrokerDashboard() {
             <thead className="bg-navy-900/60 text-slate-400 uppercase tracking-wider text-[10px]">
               <tr>
                 <th className="p-3.5">Mission ID</th>
-                <th className="p-3.5">Client & Company</th>
+                <th className="p-3.5">Client &amp; Company</th>
                 <th className="p-3.5">Route</th>
                 <th className="p-3.5">Departure</th>
                 <th className="p-3.5">Pax</th>
@@ -284,7 +331,7 @@ export default function BrokerDashboard() {
                 <th className="p-3.5">Base Price</th>
                 <th className="p-3.5">Broker Margin</th>
                 <th className="p-3.5">Total Quote</th>
-                <th className="p-3.5">Approval</th>
+                <th className="p-3.5">Status</th>
                 <th className="p-3.5 text-right">PDF</th>
               </tr>
             </thead>
@@ -303,14 +350,20 @@ export default function BrokerDashboard() {
                     <div>{q.distance_nm.toLocaleString()} NM</div>
                     <div className="text-[11px] text-slate-500">{q.flight_time_hours} hrs</div>
                   </td>
-                  <td className="p-3.5 text-slate-300">${q.base_price.toLocaleString()}</td>
-                  <td className="p-3.5 font-bold text-gold-400">${q.commission_amount.toLocaleString()}</td>
+                  <td className="p-3.5 text-slate-300">{formatMoney(q.base_price, currency)}</td>
+                  <td className="p-3.5 font-bold text-gold-400">{formatMoney(q.commission_amount, currency)}</td>
                   <td className="p-3.5 font-luxury font-bold text-white text-sm">
-                    ${q.total_price.toLocaleString()}
+                    {formatMoney(q.total_price, currency)}
                   </td>
                   <td className="p-3.5">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                      APPROVED
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase ${
+                      q.status === 'accepted'
+                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                        : q.status === 'rejected'
+                        ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                        : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                    }`}>
+                      {q.status}
                     </span>
                   </td>
                   <td className="p-3.5 text-right">
@@ -329,7 +382,55 @@ export default function BrokerDashboard() {
         </div>
       </div>
 
-      {/* Modal: Prepare & Approve Quote */}
+      {/* Operator & User Verification Panel */}
+      {usersList.length > 0 && (
+        <div className="bg-navy-950 border border-navy-800 rounded-2xl overflow-hidden shadow-xl p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-navy-850 pb-3">
+            <h2 className="font-luxury font-bold text-lg text-white flex items-center gap-2">
+              <UserCheck className="w-5 h-5 text-emerald-400" /> Operator &amp; Account Verification
+            </h2>
+            <span className="text-xs text-slate-400 font-mono">{usersList.length} Accounts</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-navy-900/60 text-slate-400 uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="p-3.5">Name</th>
+                  <th className="p-3.5">Organization</th>
+                  <th className="p-3.5">Email</th>
+                  <th className="p-3.5">Role</th>
+                  <th className="p-3.5">Verification Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-navy-850">
+                {usersList.map((u) => (
+                  <tr key={u.user_id} className="hover:bg-navy-900/40 transition">
+                    <td className="p-3.5 font-bold text-white">{u.full_name}</td>
+                    <td className="p-3.5 text-slate-300">{u.company_name || '—'}</td>
+                    <td className="p-3.5 text-slate-400 font-mono">{u.email}</td>
+                    <td className="p-3.5 uppercase font-bold text-gold-400">{u.role}</td>
+                    <td className="p-3.5">
+                      <select
+                        value={u.status || 'active'}
+                        onChange={(e) => handleUserStatusChange(u.user_id, e.target.value)}
+                        className="bg-navy-900 border border-navy-700 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-200 focus:border-gold-500 focus:outline-none"
+                      >
+                        <option value="verified">Verified Carrier</option>
+                        <option value="active">Active</option>
+                        <option value="pending">Pending Verification</option>
+                        <option value="suspended">Suspended</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Prepare & Approve Quote with Live Cost Preview */}
       {selectedReq && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-navy-950 border border-gold-500/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
@@ -363,7 +464,7 @@ export default function BrokerDashboard() {
                 >
                   {aircraftList.map((ac) => (
                     <option key={ac.aircraft_id} value={ac.aircraft_id}>
-                      {ac.model} ({ac.tail_number}) - {ac.category} • {ac.seats} Seats • ${ac.hourly_rate.toLocaleString()}/hr
+                      {ac.model} ({ac.tail_number}) - {ac.category} • {ac.seats} Seats • {formatMoney(ac.hourly_rate, currency)}/hr
                     </option>
                   ))}
                 </select>
@@ -394,6 +495,27 @@ export default function BrokerDashboard() {
                   <span>25% (High Concierge)</span>
                 </div>
               </div>
+
+              {/* Live Cost Preview */}
+              {previewCalc && (
+                <div className="bg-navy-900 border border-gold-500/30 rounded-xl p-4 space-y-1.5 text-xs">
+                  <div className="text-[10px] uppercase tracking-wider text-gold-400 font-bold mb-1">
+                    Live Quotation Preview ({previewCalc.route_distance_nm} NM • {previewCalc.flight_time_hours} hrs)
+                  </div>
+                  <div className="flex justify-between text-slate-300">
+                    <span>Base Charter Operations:</span>
+                    <span>{formatMoney(previewCalc.pricing.base_price, currency)}</span>
+                  </div>
+                  <div className="flex justify-between text-gold-400">
+                    <span>Brokerage Commission ({(commissionRate * 100).toFixed(0)}%):</span>
+                    <span>+{formatMoney(previewCalc.pricing.commission_amount, currency)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-navy-800 pt-1.5 font-luxury font-bold text-sm text-white">
+                    <span>Total Client Quote:</span>
+                    <span className="gold-gradient-text">{formatMoney(previewCalc.pricing.total_price, currency)}</span>
+                  </div>
+                </div>
+              )}
 
               <div className="pt-2 flex justify-end gap-3">
                 <button

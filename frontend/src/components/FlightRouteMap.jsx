@@ -207,25 +207,26 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
     return Math.round(((computedDist / 450) + 0.5) * 100) / 100;
   }, [computedDist, flightTimeHours]);
 
-  // Build route segments & midpoint
+  // Build route segments & midpoint (supports 0, 1, or multiple fuel stops)
   const { polylineCoords, mapBounds, stopsList, midpoint } = useMemo(() => {
     if (!hasRoute) return { polylineCoords: [], mapBounds: [], stopsList: [], midpoint: null };
 
-    let stops = Array.isArray(fuelStops) ? fuelStops : [];
+    const stops = Array.isArray(fuelStops) ? fuelStops : [];
+    const waypoints = [origin, ...stops, destination];
     let coords = [];
-    let allPoints = [[origin.latitude, origin.longitude]];
 
-    if (stops.length > 0) {
-      const stop = stops[0];
-      const leg1 = interpolateGreatCircle(origin.latitude, origin.longitude, stop.latitude, stop.longitude, 35);
-      const leg2 = interpolateGreatCircle(stop.latitude, stop.longitude, destination.latitude, destination.longitude, 35);
-      coords = [...leg1, ...leg2];
-      allPoints.push([stop.latitude, stop.longitude]);
-    } else {
-      coords = interpolateGreatCircle(origin.latitude, origin.longitude, destination.latitude, destination.longitude, 50);
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      const seg = interpolateGreatCircle(
+        waypoints[i].latitude,
+        waypoints[i].longitude,
+        waypoints[i + 1].latitude,
+        waypoints[i + 1].longitude,
+        stops.length > 0 ? 35 : 50
+      );
+      coords = [...coords, ...seg];
     }
-    allPoints.push([destination.latitude, destination.longitude]);
 
+    const allPoints = waypoints.map((w) => [w.latitude, w.longitude]);
     const midIdx = Math.floor(coords.length / 2);
     const mid = coords[midIdx] || null;
 
@@ -261,8 +262,12 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
             <>
               <div className="h-7 w-px bg-slate-700/80" />
               <div>
-                <span className="text-amber-400 block uppercase tracking-wider text-[10px] font-bold">Refueling Hub</span>
-                <span className="font-semibold text-amber-200">{stopsList[0].iata_code || stopsList[0].icao_code}</span>
+                <span className="text-amber-400 block uppercase tracking-wider text-[10px] font-bold">
+                  {stopsList.length > 1 ? `${stopsList.length} Fuel Stops` : 'Refueling Hub'}
+                </span>
+                <span className="font-semibold text-amber-200">
+                  {stopsList.map((s) => s.iata_code || s.icao_code).join(' → ')}
+                </span>
               </div>
             </>
           )}

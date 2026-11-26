@@ -1,17 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import {
-  FileText,
   Download,
   CheckCircle,
   Clock,
   Plane,
-  AlertCircle,
   ArrowRight,
-  ShieldCheck,
   Calendar,
-  Users
+  Users,
+  XCircle
 } from 'lucide-react';
-import { api } from '../api';
+import FlightRouteMap from '../components/FlightRouteMap';
+import { api, formatMoney } from '../api';
 
 const STATUS_CONFIG = {
   pending: { label: 'Pending Broker Review', color: 'text-amber-400 bg-amber-500/10 border-amber-500/30' },
@@ -21,25 +20,28 @@ const STATUS_CONFIG = {
   cancelled: { label: 'Cancelled', color: 'text-red-400 bg-red-500/10 border-red-500/30' },
 };
 
-export default function ClientDashboard({ onNavigateToSearch }) {
+export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all');
 
   useEffect(() => {
     loadRequests();
   }, []);
 
-  const loadRequests = async () => {
+  const loadRequests = async (keepSelectedId = null) => {
     setLoading(true);
     try {
       const data = await api.getCharterRequests();
       setRequests(data);
-      if (data.length > 0 && !selectedRequest) {
-        // Load details for first request
-        const first = await api.getCharterRequest(data[0].request_id);
-        setSelectedRequest(first);
+      const targetId = keepSelectedId || (data.length > 0 ? data[0].request_id : null);
+      if (targetId) {
+        const details = await api.getCharterRequest(targetId);
+        setSelectedRequest(details);
+      } else {
+        setSelectedRequest(null);
       }
     } catch (err) {
       console.error(err);
@@ -61,17 +63,52 @@ export default function ClientDashboard({ onNavigateToSearch }) {
     setActionLoading(true);
     try {
       await api.acceptQuote(quoteId);
-      // Reload details and list
-      const details = await api.getCharterRequest(selectedRequest.request_id);
-      setSelectedRequest(details);
-      const list = await api.getCharterRequests();
-      setRequests(list);
+      await loadRequests(selectedRequest.request_id);
     } catch (err) {
       alert("Error accepting quote: " + err.message);
     } finally {
       setActionLoading(false);
     }
   };
+
+  const handleRejectQuote = async (quoteId) => {
+    setActionLoading(true);
+    try {
+      await api.rejectQuote(quoteId);
+      await loadRequests(selectedRequest.request_id);
+    } catch (err) {
+      alert("Error rejecting quote: " + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCancelRequest = async (requestId) => {
+    setActionLoading(true);
+    try {
+      await api.cancelCharterRequest(requestId);
+      await loadRequests(requestId);
+    } catch (err) {
+      alert("Error cancelling request: " + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const filteredRequests = requests.filter((r) =>
+    statusFilter === 'all' ? true : r.status === statusFilter
+  );
+
+  // Parse fuel stops from first active quote for map overlay
+  const activeQuote = selectedRequest?.quotes?.[0] || null;
+  let parsedFuelStops = [];
+  if (activeQuote?.fuel_stops) {
+    try {
+      parsedFuelStops = JSON.parse(activeQuote.fuel_stops);
+    } catch {
+      parsedFuelStops = [];
+    }
+  }
 
   return (
     <div className="space-y-8 pb-16">
@@ -83,10 +120,10 @@ export default function ClientDashboard({ onNavigateToSearch }) {
             Private Client Portal
           </span>
           <h1 className="text-3xl font-luxury font-bold text-white tracking-wide">
-            Charter Requests & Approved Quotes
+            Charter Requests &amp; Approved Quotes
           </h1>
           <p className="text-slate-300 text-sm mt-1">
-            Review live quotes prepared by your dedicated Sovereign broker, confirm flight bookings, and download PDF dossiers.
+            Review live quotes prepared by your dedicated Sovereign broker, inspect route maps, confirm bookings, and download PDF dossiers.
           </p>
         </div>
 
@@ -113,7 +150,7 @@ export default function ClientDashboard({ onNavigateToSearch }) {
             onClick={onNavigateToSearch}
             className="mt-5 px-5 py-2.5 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 transition"
           >
-            Search & Book Flight
+            Search &amp; Book Flight
           </button>
         </div>
       ) : (
@@ -121,12 +158,28 @@ export default function ClientDashboard({ onNavigateToSearch }) {
           
           {/* Requests List Column */}
           <div className="lg:col-span-1 space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {['all', 'pending', 'quoted', 'confirmed', 'completed', 'cancelled'].map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition ${
+                    statusFilter === st
+                      ? 'gold-gradient-bg text-navy-950'
+                      : 'bg-navy-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-              Mission Requests ({requests.length})
+              Mission Requests ({filteredRequests.length})
             </h3>
 
             <div className="space-y-3">
-              {requests.map((req) => {
+              {filteredRequests.map((req) => {
                 const isSelected = selectedRequest?.request_id === req.request_id;
                 const statusInfo = STATUS_CONFIG[req.status] || STATUS_CONFIG.pending;
 
@@ -182,13 +235,23 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                 {/* Mission Header */}
                 <div className="border-b border-navy-800 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-mono font-bold text-gold-400 bg-gold-500/10 px-2.5 py-1 rounded-md border border-gold-500/20">
                         MISSION #REQ-{selectedRequest.request_id}
                       </span>
                       <span className={`text-xs font-bold px-3 py-1 rounded-full border ${STATUS_CONFIG[selectedRequest.status]?.color}`}>
                         {STATUS_CONFIG[selectedRequest.status]?.label}
                       </span>
+                      {(selectedRequest.status === 'pending' || selectedRequest.status === 'quoted') && (
+                        <button
+                          type="button"
+                          disabled={actionLoading}
+                          onClick={() => handleCancelRequest(selectedRequest.request_id)}
+                          className="text-[11px] text-red-400 hover:text-red-300 border border-red-500/30 bg-red-500/10 px-2.5 py-1 rounded-full flex items-center gap-1 transition"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Cancel Request
+                        </button>
+                      )}
                     </div>
                     <h2 className="text-2xl font-luxury font-bold text-white mt-2">
                       {selectedRequest.origin_city} ➔ {selectedRequest.dest_city}
@@ -201,7 +264,7 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                       const stages = ['pending', 'quoted', 'confirmed', 'completed'];
                       const currentIdx = stages.indexOf(selectedRequest.status);
                       const stepIdx = stages.indexOf(st);
-                      const isPastOrCurrent = stepIdx <= currentIdx;
+                      const isPastOrCurrent = currentIdx >= 0 && stepIdx <= currentIdx;
 
                       return (
                         <div key={st} className="flex items-center gap-1">
@@ -222,6 +285,9 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Departure</span>
                     <span className="font-bold text-white">{selectedRequest.departure_at}</span>
+                    {selectedRequest.return_at && (
+                      <span className="text-[10px] text-emerald-400 block mt-0.5">Return: {selectedRequest.return_at}</span>
+                    )}
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Origin Airport</span>
@@ -236,6 +302,29 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                     <span className="font-bold text-white">{selectedRequest.passenger_count} Guests</span>
                   </div>
                 </div>
+
+                {/* Live Mission Route Map */}
+                <FlightRouteMap
+                  origin={{
+                    latitude: selectedRequest.origin_lat,
+                    longitude: selectedRequest.origin_lon,
+                    name: selectedRequest.origin_name,
+                    city: selectedRequest.origin_city,
+                    iata_code: selectedRequest.origin_iata,
+                    icao_code: selectedRequest.origin_icao,
+                  }}
+                  destination={{
+                    latitude: selectedRequest.dest_lat,
+                    longitude: selectedRequest.dest_lon,
+                    name: selectedRequest.dest_name,
+                    city: selectedRequest.dest_city,
+                    iata_code: selectedRequest.dest_iata,
+                    icao_code: selectedRequest.dest_icao,
+                  }}
+                  fuelStops={parsedFuelStops}
+                  distanceNm={activeQuote?.distance_nm || 0}
+                  flightTimeHours={activeQuote?.flight_time_hours || 0}
+                />
 
                 {selectedRequest.notes && (
                   <div className="text-xs text-slate-300 bg-navy-900/40 p-3 rounded-lg border border-navy-850">
@@ -263,7 +352,7 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                     <div className="space-y-4">
                       {selectedRequest.quotes.map((q) => {
                         const isAccepted = q.status === 'accepted';
-                        const isApproved = q.status === 'approved';
+                        const isRejected = q.status === 'rejected';
 
                         return (
                           <div
@@ -271,6 +360,8 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                             className={`p-5 rounded-2xl border transition-all ${
                               isAccepted
                                 ? 'bg-navy-900 border-emerald-500 shadow-xl shadow-emerald-500/10'
+                                : isRejected
+                                ? 'bg-navy-950/60 border-red-500/30 opacity-70'
                                 : 'bg-navy-900/80 border-navy-800 hover:border-gold-500/40'
                             }`}
                           >
@@ -288,7 +379,7 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                               <div className="text-right">
                                 <span className="text-[10px] uppercase text-slate-400 tracking-wider block">All-Inclusive Total</span>
                                 <span className="font-luxury font-bold text-2xl gold-gradient-text">
-                                  ${q.total_price.toLocaleString()}
+                                  {formatMoney(q.total_price, currency)}
                                 </span>
                               </div>
                             </div>
@@ -305,15 +396,15 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                               </div>
                               <div>
                                 <span className="text-[10px] text-slate-400 uppercase">Base Charter</span>
-                                <span className="font-bold text-slate-200 block">${q.base_price.toLocaleString()}</span>
+                                <span className="font-bold text-slate-200 block">{formatMoney(q.base_price, currency)}</span>
                               </div>
                               <div>
                                 <span className="text-[10px] text-slate-400 uppercase">Broker Commission</span>
-                                <span className="font-bold text-slate-200 block">${q.commission_amount.toLocaleString()}</span>
+                                <span className="font-bold text-slate-200 block">{formatMoney(q.commission_amount, currency)}</span>
                               </div>
                             </div>
 
-                            {/* Actions: Accept Quote & Download PDF */}
+                            {/* Actions: Accept, Reject & Download PDF */}
                             <div className="pt-3 flex flex-wrap items-center justify-between gap-3">
                               <div className="flex items-center gap-2">
                                 <button
@@ -326,20 +417,34 @@ export default function ClientDashboard({ onNavigateToSearch }) {
                                 </button>
                               </div>
 
-                              <div>
+                              <div className="flex items-center gap-2">
                                 {isAccepted ? (
                                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-lg border border-emerald-500/30">
-                                    <CheckCircle className="w-4 h-4" /> Quote Accepted & Confirmed
+                                    <CheckCircle className="w-4 h-4" /> Quote Accepted &amp; Confirmed
+                                  </span>
+                                ) : isRejected ? (
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-400 bg-red-500/10 px-3 py-1.5 rounded-lg border border-red-500/30">
+                                    <XCircle className="w-4 h-4" /> Quote Declined
                                   </span>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    disabled={actionLoading}
-                                    onClick={() => handleAcceptQuote(q.quote_id)}
-                                    className="px-4 py-2 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all shadow-md"
-                                  >
-                                    Accept Quote & Confirm Booking
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={actionLoading}
+                                      onClick={() => handleRejectQuote(q.quote_id)}
+                                      className="px-3 py-2 rounded-lg bg-navy-800 hover:bg-red-500/20 text-slate-300 hover:text-red-300 border border-navy-700 text-xs font-semibold transition"
+                                    >
+                                      Decline
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionLoading}
+                                      onClick={() => handleAcceptQuote(q.quote_id)}
+                                      className="px-4 py-2 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all shadow-md"
+                                    >
+                                      Accept Quote &amp; Confirm Booking
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </div>

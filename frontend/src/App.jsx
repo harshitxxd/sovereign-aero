@@ -8,15 +8,22 @@ import ClientDashboard from './views/ClientDashboard';
 import OperatorDashboard from './views/OperatorDashboard';
 import BrokerDashboard from './views/BrokerDashboard';
 import AboutView from './views/AboutView';
-import { getCurrentUserFromStorage, setCurrentUserInStorage, api } from './api';
-import { Plane, Shield, ShieldCheck } from 'lucide-react';
+import { getCurrentUserFromStorage, getAuthToken, setCurrentUserInStorage, api } from './api';
+import { Plane } from 'lucide-react';
+
+const DEMO_CREDENTIALS = {
+  client: { email: "client@apexjets.com", pass: "client123", fallbackTab: "client" },
+  operator: { email: "operator@skylinefleet.com", pass: "operator123", fallbackTab: "operator" },
+  broker: { email: "broker@sovereigncharter.com", pass: "broker123", fallbackTab: "broker" },
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('search');
+  const [currency, setCurrency] = useState('USD');
+  const [preselectedAircraft, setPreselectedAircraft] = useState(null);
   const [currentUser, setCurrentUser] = useState(() => {
     const saved = getCurrentUserFromStorage();
     if (saved) return saved;
-    // Default demo identity: Alexandre Mercer (Client)
     return {
       user_id: 1,
       full_name: "Alexandre Mercer",
@@ -27,39 +34,36 @@ export default function App() {
   });
   const [isAuthOpen, setIsAuthOpen] = useState(false);
 
+  // Ensure a real JWT token is acquired on initial load for the demo identity
+  useEffect(() => {
+    if (!getAuthToken() && currentUser?.role && DEMO_CREDENTIALS[currentUser.role]) {
+      const creds = DEMO_CREDENTIALS[currentUser.role];
+      api.login(creds.email, creds.pass).then((data) => {
+        setCurrentUser(data.user);
+      }).catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     setCurrentUserInStorage(currentUser);
   }, [currentUser]);
 
-  const handleSwitchRole = (role) => {
-    if (role === 'client') {
-      setCurrentUser({
-        user_id: 1,
-        full_name: "Alexandre Mercer",
-        email: "client@apexjets.com",
-        role: "client",
-        company_name: "Apex Global Family Office"
-      });
-      setActiveTab('client');
-    } else if (role === 'operator') {
-      setCurrentUser({
-        user_id: 2,
-        full_name: "Elena Rostova",
-        email: "operator@skylinefleet.com",
-        role: "operator",
-        company_name: "Skyline Executive Aviation Ltd"
-      });
-      setActiveTab('operator');
-    } else if (role === 'broker') {
-      setCurrentUser({
-        user_id: 3,
-        full_name: "Marcus Sterling",
-        email: "broker@sovereigncharter.com",
-        role: "broker",
-        company_name: "Sovereign International Air Brokerage"
-      });
-      setActiveTab('broker');
+  const handleSwitchRole = async (role) => {
+    const creds = DEMO_CREDENTIALS[role];
+    if (!creds) return;
+    try {
+      const data = await api.login(creds.email, creds.pass);
+      setCurrentUser(data.user);
+    } catch {
+      if (role === 'client') {
+        setCurrentUser({ user_id: 1, full_name: "Alexandre Mercer", email: creds.email, role: "client", company_name: "Apex Global Family Office" });
+      } else if (role === 'operator') {
+        setCurrentUser({ user_id: 2, full_name: "Elena Rostova", email: creds.email, role: "operator", company_name: "Skyline Executive Aviation Ltd" });
+      } else if (role === 'broker') {
+        setCurrentUser({ user_id: 3, full_name: "Marcus Sterling", email: creds.email, role: "broker", company_name: "Sovereign International Air Brokerage" });
+      }
     }
+    setActiveTab(creds.fallbackTab);
   };
 
   const handleLogout = () => {
@@ -68,6 +72,7 @@ export default function App() {
   };
 
   const handleSelectJetForQuote = (jet) => {
+    setPreselectedAircraft(jet);
     setActiveTab('search');
   };
 
@@ -82,6 +87,8 @@ export default function App() {
         onSwitchRole={handleSwitchRole}
         onLogout={handleLogout}
         onOpenAuth={() => setIsAuthOpen(true)}
+        currency={currency}
+        setCurrency={setCurrency}
       />
 
       {/* Main Content Viewport */}
@@ -89,32 +96,36 @@ export default function App() {
         {activeTab === 'search' && (
           <HomeSearchView
             onNavigateToClient={() => setActiveTab('client')}
-            onSelectAircraftQuote={handleSelectJetForQuote}
+            preselectedAircraft={preselectedAircraft}
+            onClearPreselectedAircraft={() => setPreselectedAircraft(null)}
+            currency={currency}
           />
         )}
 
         {activeTab === 'fleet' && (
           <FleetView
             onSelectJetForQuote={handleSelectJetForQuote}
+            currency={currency}
           />
         )}
 
         {activeTab === 'empty-legs' && (
-          <EmptyLegsView />
+          <EmptyLegsView currency={currency} />
         )}
 
         {activeTab === 'client' && (
           <ClientDashboard
             onNavigateToSearch={() => setActiveTab('search')}
+            currency={currency}
           />
         )}
 
         {activeTab === 'operator' && (
-          <OperatorDashboard />
+          <OperatorDashboard currency={currency} />
         )}
 
         {activeTab === 'broker' && (
-          <BrokerDashboard />
+          <BrokerDashboard currency={currency} />
         )}
 
         {activeTab === 'about' && (
@@ -135,7 +146,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-6 text-[11px] font-semibold text-slate-400">
+          <div className="flex flex-wrap items-center gap-6 text-[11px] font-semibold text-slate-400">
             <button onClick={() => setActiveTab('search')} className="hover:text-gold-400 transition">Charter Search</button>
             <button onClick={() => setActiveTab('fleet')} className="hover:text-gold-400 transition">Fleet Directory</button>
             <button onClick={() => setActiveTab('empty-legs')} className="hover:text-gold-400 transition">Empty Legs</button>
@@ -146,7 +157,7 @@ export default function App() {
 
           <div className="text-right text-[11px] text-slate-500">
             <div>© 2026 Sovereign Aero International Inc. All rights reserved.</div>
-            <div className="text-[10px] text-gold-500/70">Certified Aviation Brokerage • FAA & EASA Compliant</div>
+            <div className="text-[10px] text-gold-500/70">Certified Aviation Brokerage • FAA &amp; EASA Compliant</div>
           </div>
         </div>
       </footer>

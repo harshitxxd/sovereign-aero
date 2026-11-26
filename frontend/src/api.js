@@ -1,5 +1,19 @@
 const API_BASE = "http://127.0.0.1:8000/api";
 
+export const CURRENCY_CONFIG = {
+  USD: { symbol: "$", rate: 1, label: "USD ($)" },
+  INR: { symbol: "₹", rate: 84.5, label: "INR (₹)" },
+  EUR: { symbol: "€", rate: 0.92, label: "EUR (€)" },
+  GBP: { symbol: "£", rate: 0.79, label: "GBP (£)" },
+};
+
+export const formatMoney = (usdAmount, currency = "USD") => {
+  const cfg = CURRENCY_CONFIG[currency] || CURRENCY_CONFIG.USD;
+  const converted = Math.round((Number(usdAmount) || 0) * cfg.rate);
+  const locale = currency === "INR" ? "en-IN" : "en-US";
+  return `${cfg.symbol}${converted.toLocaleString(locale)}`;
+};
+
 export const getAuthToken = () => localStorage.getItem("sovereign_token");
 export const setAuthToken = (token) => {
   if (token) localStorage.setItem("sovereign_token", token);
@@ -28,6 +42,11 @@ const authHeaders = () => {
   };
 };
 
+const parseError = async (res, fallback) => {
+  const err = await res.json().catch(() => ({ detail: fallback }));
+  return err.detail || fallback;
+};
+
 export const api = {
   // Auth
   login: async (email, password) => {
@@ -36,10 +55,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: "Login failed" }));
-      throw new Error(err.detail || "Login failed");
-    }
+    if (!res.ok) throw new Error(await parseError(res, "Login failed"));
     const data = await res.json();
     setAuthToken(data.access_token);
     setCurrentUserInStorage(data.user);
@@ -52,10 +68,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: "Registration failed" }));
-      throw new Error(err.detail || "Registration failed");
-    }
+    if (!res.ok) throw new Error(await parseError(res, "Registration failed"));
     const data = await res.json();
     setAuthToken(data.access_token);
     setCurrentUserInStorage(data.user);
@@ -106,7 +119,26 @@ export const api = {
       headers: authHeaders(),
       body: JSON.stringify(data),
     });
-    if (!res.ok) throw new Error("Failed to register aircraft");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to register aircraft"));
+    return res.json();
+  },
+
+  updateAircraft: async (aircraftId, data) => {
+    const res = await fetch(`${API_BASE}/aircraft/${aircraftId}`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to update aircraft"));
+    return res.json();
+  },
+
+  deleteAircraft: async (aircraftId) => {
+    const res = await fetch(`${API_BASE}/aircraft/${aircraftId}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to remove aircraft"));
     return res.json();
   },
 
@@ -117,10 +149,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: "Calculation failed" }));
-      throw new Error(err.detail || "Calculation failed");
-    }
+    if (!res.ok) throw new Error(await parseError(res, "Calculation failed"));
     return res.json();
   },
 
@@ -131,13 +160,13 @@ export const api = {
   // Charter Requests
   getCharterRequests: async () => {
     const res = await fetch(`${API_BASE}/charter-requests`, { headers: authHeaders() });
-    if (!res.ok) throw new Error("Failed to fetch charter requests");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to fetch charter requests"));
     return res.json();
   },
 
   getCharterRequest: async (id) => {
     const res = await fetch(`${API_BASE}/charter-requests/${id}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error("Failed to fetch charter request");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to fetch charter request"));
     return res.json();
   },
 
@@ -147,7 +176,7 @@ export const api = {
       headers: authHeaders(),
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error("Failed to create charter request");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to create charter request"));
     return res.json();
   },
 
@@ -157,14 +186,23 @@ export const api = {
       headers: authHeaders(),
       body: JSON.stringify({ status }),
     });
-    if (!res.ok) throw new Error("Failed to update status");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to update status"));
+    return res.json();
+  },
+
+  cancelCharterRequest: async (requestId) => {
+    const res = await fetch(`${API_BASE}/charter-requests/${requestId}/cancel`, {
+      method: "PUT",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to cancel request"));
     return res.json();
   },
 
   // Quotes
   getQuotes: async () => {
     const res = await fetch(`${API_BASE}/quotes`, { headers: authHeaders() });
-    if (!res.ok) throw new Error("Failed to fetch quotes");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to fetch quotes"));
     return res.json();
   },
 
@@ -174,7 +212,7 @@ export const api = {
       headers: authHeaders(),
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error("Failed to create quote");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to create quote"));
     return res.json();
   },
 
@@ -183,7 +221,7 @@ export const api = {
       method: "PUT",
       headers: authHeaders(),
     });
-    if (!res.ok) throw new Error("Failed to approve quote");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to approve quote"));
     return res.json();
   },
 
@@ -192,7 +230,16 @@ export const api = {
       method: "PUT",
       headers: authHeaders(),
     });
-    if (!res.ok) throw new Error("Failed to accept quote");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to accept quote"));
+    return res.json();
+  },
+
+  rejectQuote: async (quoteId) => {
+    const res = await fetch(`${API_BASE}/quotes/${quoteId}/reject`, {
+      method: "PUT",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to reject quote"));
     return res.json();
   },
 
@@ -215,7 +262,7 @@ export const api = {
       headers: authHeaders(),
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error("Failed to post empty leg deal");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to post empty leg deal"));
     return res.json();
   },
 
@@ -224,7 +271,33 @@ export const api = {
       method: "PUT",
       headers: authHeaders(),
     });
-    if (!res.ok) throw new Error("Failed to book empty leg");
+    if (!res.ok) throw new Error(await parseError(res, "Failed to book empty leg"));
+    return res.json();
+  },
+
+  deleteEmptyLeg: async (dealId) => {
+    const res = await fetch(`${API_BASE}/empty-legs/${dealId}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to delete empty leg"));
+    return res.json();
+  },
+
+  // Users / Operator Verification (Broker/Admin)
+  getUsers: async () => {
+    const res = await fetch(`${API_BASE}/users`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to load users"));
+    return res.json();
+  },
+
+  updateUserStatus: async (userId, status) => {
+    const res = await fetch(`${API_BASE}/users/${userId}/status`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to update user status"));
     return res.json();
   },
 

@@ -55,6 +55,18 @@ Interactive API Docs (Swagger): **`http://127.0.0.1:8000/docs`**
 
 ---
 
+## Production Configuration
+
+Set these environment variables before deploying:
+
+```bash
+SOVEREIGN_JWT_SECRET=<long-random-secret>
+SOVEREIGN_CORS_ORIGINS=https://your-frontend-domain.example
+```
+
+The JWT secret must remain private and be kept stable across backend restarts. Local development uses
+only a clearly marked fallback value.
+
 ### 2. Frontend (React + Vite + Tailwind + Leaflet)
 ```bash
 cd private-jet-brokerage/frontend

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Compass,
   Plane,
@@ -8,126 +8,101 @@ import {
   Briefcase,
   LogOut,
   ChevronDown,
-  Info
+  Info,
+  Menu,
+  X
 } from 'lucide-react';
+import { CURRENCY_CONFIG } from '../api';
 
-export default function Navbar({ activeTab, setActiveTab, currentUser, onSwitchRole, onLogout, onOpenAuth }) {
+const NAV_ITEMS = [
+  { id: 'search', label: 'Charter Search', icon: Compass },
+  { id: 'fleet', label: 'Fleet Catalog', icon: Plane },
+  { id: 'empty-legs', label: 'Empty Legs', icon: Tag, badge: 'DEALS' },
+  { id: 'client', label: 'Client Portal', icon: User },
+  { id: 'operator', label: 'Operator Fleet', icon: Briefcase },
+  { id: 'broker', label: 'Broker Admin', icon: ShieldCheck },
+  { id: 'about', label: 'About', icon: Info },
+];
+
+export default function Navbar({
+  activeTab,
+  setActiveTab,
+  currentUser,
+  onSwitchRole,
+  onLogout,
+  onOpenAuth,
+  currency,
+  setCurrency
+}) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
   return (
     <header className="sticky top-0 z-50 bg-navy-950/90 backdrop-blur-md border-b border-gold-500/20 shadow-xl">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-2">
         
         {/* Brand / Logo */}
         <div
           onClick={() => setActiveTab('search')}
-          className="flex items-center gap-3 cursor-pointer group"
+          className="flex items-center gap-3 cursor-pointer group flex-shrink-0"
         >
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-gold-400 via-gold-500 to-gold-700 flex items-center justify-center shadow-lg shadow-gold-500/20 group-hover:scale-105 transition-transform">
             <Plane className="w-6 h-6 text-navy-950 -rotate-45" />
           </div>
           <div>
-            <div className="font-luxury font-bold text-lg tracking-[0.2em] gold-gradient-text">
+            <div className="font-luxury font-bold text-base sm:text-lg tracking-[0.18em] gold-gradient-text">
               SOVEREIGN AERO
             </div>
-            <div className="text-[10px] tracking-widest text-slate-400 font-sans uppercase">
+            <div className="text-[10px] tracking-widest text-slate-400 font-sans uppercase hidden sm:block">
               Digital Private Jet Brokerage
             </div>
           </div>
         </div>
 
-        {/* Primary Navigation Tabs */}
-        <nav className="hidden md:flex items-center gap-1">
-          <button
-            onClick={() => setActiveTab('search')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'search'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <Compass className="w-4 h-4" />
-            Charter Search
-          </button>
-
-          <button
-            onClick={() => setActiveTab('fleet')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'fleet'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <Plane className="w-4 h-4" />
-            Fleet Catalog
-          </button>
-
-          <button
-            onClick={() => setActiveTab('empty-legs')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'empty-legs'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <Tag className="w-4 h-4 text-emerald-400" />
-            Empty Legs
-            <span className="bg-emerald-500/20 text-emerald-400 text-[10px] px-1.5 py-0.2 rounded-full font-bold">
-              DEALS
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('client')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'client'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <User className="w-4 h-4" />
-            Client Portal
-          </button>
-
-          <button
-            onClick={() => setActiveTab('operator')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'operator'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <Briefcase className="w-4 h-4" />
-            Operator Fleet
-          </button>
-
-          <button
-            onClick={() => setActiveTab('broker')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'broker'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4 text-gold-400" />
-            Broker Admin
-          </button>
-
-          <button
-            onClick={() => setActiveTab('about')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition-all ${
-              activeTab === 'about'
-                ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-navy-800'
-            }`}
-          >
-            <Info className="w-4 h-4 text-gold-400" />
-            About
-          </button>
+        {/* Primary Navigation Tabs (Desktop) */}
+        <nav className="hidden lg:flex items-center gap-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`px-3 py-2 rounded-lg text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                  isActive
+                    ? 'bg-gold-500/15 text-gold-400 border border-gold-500/40 shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-navy-800'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 ${item.id === 'empty-legs' ? 'text-emerald-400' : item.id === 'broker' || item.id === 'about' ? 'text-gold-400' : ''}`} />
+                {item.label}
+                {item.badge && (
+                  <span className="bg-emerald-500/20 text-emerald-400 text-[9px] px-1.5 rounded-full font-bold">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
 
-        {/* User Identity & Fast Role Switcher */}
-        <div className="flex items-center gap-3">
+        {/* Right Controls: Currency + Role Switcher + Mobile Menu */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          {/* Currency Selector */}
+          <select
+            aria-label="Display Currency"
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="bg-navy-900 border border-gold-500/30 rounded-full px-2.5 py-1.5 text-[11px] font-bold text-gold-400 focus:outline-none focus:border-gold-500 cursor-pointer"
+          >
+            {Object.entries(CURRENCY_CONFIG).map(([code, cfg]) => (
+              <option key={code} value={code} className="bg-navy-950 text-slate-100">
+                {cfg.label}
+              </option>
+            ))}
+          </select>
+
           <div className="relative group">
-            <div className="flex items-center gap-2.5 bg-navy-900 border border-gold-500/30 rounded-full px-3 py-1.5 text-xs cursor-pointer hover:border-gold-500 transition">
+            <div className="flex items-center gap-2 bg-navy-900 border border-gold-500/30 rounded-full px-2.5 sm:px-3 py-1.5 text-xs cursor-pointer hover:border-gold-500 transition">
               <div className="w-6 h-6 rounded-full bg-gold-500/20 text-gold-400 font-bold flex items-center justify-center text-[11px] border border-gold-500/40">
                 {currentUser ? currentUser.full_name[0] : 'G'}
               </div>
@@ -145,7 +120,7 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, onSwitchR
             {/* Quick Role Switcher Dropdown */}
             <div className="absolute right-0 mt-2 w-64 bg-navy-950 border border-gold-500/30 rounded-xl shadow-2xl p-2 hidden group-hover:block z-50">
               <div className="text-[10px] uppercase font-bold text-slate-400 px-3 py-1.5 border-b border-navy-800">
-                Quick Role Switcher (Viva Demo)
+                Quick Role Switcher (Live JWT)
               </div>
               <button
                 type="button"
@@ -203,9 +178,46 @@ export default function Navbar({ activeTab, setActiveTab, currentUser, onSwitchR
               </div>
             </div>
           </div>
+
+          {/* Mobile Menu Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileOpen(!mobileOpen)}
+            className="lg:hidden p-2 rounded-lg bg-navy-900 border border-navy-700 text-slate-200 hover:border-gold-500 transition"
+            aria-label="Toggle Menu"
+          >
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
         </div>
 
       </div>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileOpen && (
+        <div className="lg:hidden bg-navy-950 border-t border-navy-800 px-4 py-3 grid grid-cols-2 gap-2">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileOpen(false);
+                }}
+                className={`px-3 py-2.5 rounded-lg text-xs font-semibold uppercase tracking-wider flex items-center gap-2 transition ${
+                  isActive
+                    ? 'bg-gold-500/20 text-gold-400 border border-gold-500/40'
+                    : 'bg-navy-900 text-slate-300 hover:bg-navy-800'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </header>
   );
 }

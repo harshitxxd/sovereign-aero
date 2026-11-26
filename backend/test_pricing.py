@@ -3,7 +3,8 @@ from pricing import (
     haversine_distance_nm,
     estimate_flight_time_hours,
     calculate_quote_pricing,
-    find_fuel_stops
+    find_fuel_stops,
+    estimate_co2_metrics
 )
 from database import get_db, init_db
 from pdf_generator import generate_charter_quote_pdf
@@ -121,6 +122,31 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
         self.assertIsNotNone(decoded)
         self.assertEqual(decoded["user_id"], 42)
         self.assertEqual(decoded["role"], "operator")
+
+    def test_round_trip_and_co2_metrics(self):
+        rt = calculate_quote_pricing(1000.0, 2.5, 5000.0, 0.12, num_fuel_stops=0, round_trip=True)
+        self.assertEqual(rt["flight_time_hours"], 5.0)
+        self.assertEqual(rt["flight_cost"], 25000.0)
+        self.assertEqual(rt["landing_handling_fee"], 2500.0)
+        self.assertEqual(rt["crew_allowance"], 1100.0)
+
+        co2 = estimate_co2_metrics(5.0, "Midsize Jet")
+        self.assertGreater(co2["fuel_gallons"], 0)
+        self.assertGreater(co2["co2_tonnes"], 0)
+        self.assertGreater(co2["offset_cost_usd"], 0)
+
+    def test_two_stop_fuel_routing(self):
+        # Mumbai to New York (~6775 NM) on a 3400 NM jet (safe range 3060 NM) needs 2 stops (Dubai -> London/Shannon)
+        origin = {"airport_id": 28, "icao_code": "VABB", "name": "Mumbai", "latitude": 19.0896, "longitude": 72.8656}
+        dest = {"airport_id": 1, "icao_code": "KTEB", "name": "Teterboro", "latitude": 40.8501, "longitude": -74.0608}
+        candidates = [
+            {"airport_id": 22, "icao_code": "OMDB", "name": "Dubai", "latitude": 25.2532, "longitude": 55.3657},
+            {"airport_id": 13, "icao_code": "EGGW", "name": "London Luton", "latitude": 51.8747, "longitude": -0.3683},
+            {"airport_id": 31, "icao_code": "EINN", "name": "Shannon", "latitude": 52.7019, "longitude": -8.9248},
+            {"airport_id": 32, "icao_code": "CYQX", "name": "Gander", "latitude": 48.9369, "longitude": -54.5681},
+        ]
+        stops = find_fuel_stops(origin, dest, 3400, candidates)
+        self.assertEqual(len(stops), 2)
 
 if __name__ == "__main__":
     unittest.main()

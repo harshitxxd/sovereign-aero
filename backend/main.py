@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from typing import Optional, List
 from fastapi import FastAPI, HTTPException, Depends, Query, Response
@@ -11,7 +12,8 @@ from pricing import (
     haversine_distance_nm,
     estimate_flight_time_hours,
     calculate_quote_pricing,
-    find_fuel_stops
+    find_fuel_stops,
+    estimate_co2_metrics
 )
 from auth import (
     hash_password,
@@ -27,10 +29,21 @@ app = FastAPI(
     version="1.0.0"
 )
 
+@app.on_event("startup")
+def startup_initialize_database():
+    init_db()
+
 # Enable CORS for local Vite frontend and general access
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv(
+            "SOVEREIGN_CORS_ORIGINS",
+            "http://127.0.0.1:5173,http://localhost:5173"
+        ).split(",")
+        if origin.strip()
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -53,6 +66,12 @@ def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depen
         raise HTTPException(status_code=401, detail="User account not found")
     return dict(user)
 
+def require_roles(user: Optional[dict], *roles: str):
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if user["role"] not in roles:
+        raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
+
 # ----------------- PYDANTIC SCHEMAS -----------------
 
 class LoginRequest(BaseModel):
@@ -73,6 +92,7 @@ class QuoteCalculationRequest(BaseModel):
     aircraft_id: Optional[int] = None
     passenger_count: int = 4
     commission_rate: float = 0.12
+    round_trip: bool = False
 
 class CharterRequestCreate(BaseModel):
     origin_airport_id: int
@@ -88,6 +108,7 @@ class QuoteCreate(BaseModel):
     aircraft_id: int
     commission_rate: float = 0.12
     status: str = "approved"
+    round_trip: bool = False
 
 class EmptyLegCreate(BaseModel):
     aircraft_id: int
@@ -111,6 +132,12 @@ class AircraftCreate(BaseModel):
     baggage_capacity_cuft: int = 80
     amenities: Optional[str] = "High-speed Wi-Fi, Lavatory, Executive Club Seating"
     image_url: Optional[str] = None
+
+class AircraftUpdate(BaseModel):
+    hourly_rate: Optional[float] = None
+    availability_status: Optional[str] = None
+    seats: Optional[int] = None
+    amenities: Optional[str] = None
 
 # ----------------- AUTH ENDPOINTS -----------------
 
@@ -291,8 +318,9 @@ def get_aircraft(aircraft_id: int):
 
 @app.post("/api/aircraft")
 def create_aircraft(req: AircraftCreate, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "operator")
     conn = get_db()
-    operator_id = user["user_id"] if user else 2
+    operator_id = user["user_id"]
     cursor = conn.cursor()
     cursor.execute("""
     INSERT INTO aircraft (
@@ -308,6 +336,48 @@ def create_aircraft(req: AircraftCreate, user: Optional[dict] = Depends(get_curr
     conn.commit()
     conn.close()
     return {"message": "Aircraft registered successfully", "aircraft_id": new_id}
+
+@app.put("/api/aircraft/{aircraft_id}")
+def update_aircraft(aircraft_id: int, req: AircraftUpdate, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "operator", "broker")
+    conn = get_db()
+    existing = conn.execute("SELECT * FROM aircraft WHERE aircraft_id = ?", (aircraft_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Aircraft not found")
+
+    if req.availability_status and req.availability_status not in ("available", "maintenance", "chartered"):
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid availability status")
+
+    new_rate = req.hourly_rate if req.hourly_rate is not None else existing["hourly_rate"]
+    new_status = req.availability_status if req.availability_status is not None else existing["availability_status"]
+    new_seats = req.seats if req.seats is not None else existing["seats"]
+    new_amenities = req.amenities if req.amenities is not None else existing["amenities"]
+
+    conn.execute("""
+    UPDATE aircraft
+    SET hourly_rate = ?, availability_status = ?, seats = ?, amenities = ?
+    WHERE aircraft_id = ?
+    """, (new_rate, new_status, new_seats, new_amenities, aircraft_id))
+    conn.commit()
+    conn.close()
+    return {"message": "Aircraft updated successfully", "aircraft_id": aircraft_id}
+
+@app.delete("/api/aircraft/{aircraft_id}")
+def delete_aircraft(aircraft_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "operator", "broker")
+    conn = get_db()
+    try:
+        cur = conn.execute("DELETE FROM aircraft WHERE aircraft_id = ?", (aircraft_id,))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Cannot delete aircraft linked to active quotes or empty legs")
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Aircraft not found")
+    return {"message": "Aircraft removed from fleet", "aircraft_id": aircraft_id}
 
 # ----------------- QUOTE CALCULATOR & PRICING -----------------
 
@@ -349,12 +419,17 @@ def calculate_quote(req: QuoteCalculationRequest):
         ac_dict = dict(ac)
         fuel_stops = find_fuel_stops(origin_dict, dest_dict, ac_dict["range_nm"], all_airports)
         
-        # Total distance if fuel stops are required
+        # Total distance across all legs if fuel stops are required
         total_distance_nm = distance_nm
         if fuel_stops:
-            leg1 = haversine_distance_nm(origin_dict["latitude"], origin_dict["longitude"], fuel_stops[0]["latitude"], fuel_stops[0]["longitude"])
-            leg2 = haversine_distance_nm(fuel_stops[0]["latitude"], fuel_stops[0]["longitude"], dest_dict["latitude"], dest_dict["longitude"])
-            total_distance_nm = round(leg1 + leg2, 1)
+            waypoints = [origin_dict] + fuel_stops + [dest_dict]
+            total_distance_nm = round(sum(
+                haversine_distance_nm(
+                    waypoints[i]["latitude"], waypoints[i]["longitude"],
+                    waypoints[i + 1]["latitude"], waypoints[i + 1]["longitude"]
+                )
+                for i in range(len(waypoints) - 1)
+            ), 1)
 
         flight_time_h = estimate_flight_time_hours(
             total_distance_nm, 
@@ -367,8 +442,10 @@ def calculate_quote(req: QuoteCalculationRequest):
             flight_time_hours=flight_time_h,
             hourly_rate=ac_dict["hourly_rate"],
             commission_rate=req.commission_rate,
-            num_fuel_stops=len(fuel_stops)
+            num_fuel_stops=len(fuel_stops),
+            round_trip=req.round_trip
         )
+        co2_metrics = estimate_co2_metrics(pricing["flight_time_hours"], ac_dict["category"])
 
         quotes_by_aircraft.append({
             "aircraft": ac_dict,
@@ -378,8 +455,10 @@ def calculate_quote(req: QuoteCalculationRequest):
             "route_distance_nm": total_distance_nm,
             "fuel_stops_required": len(fuel_stops) > 0,
             "fuel_stops": fuel_stops,
-            "flight_time_hours": flight_time_h,
-            "pricing": pricing
+            "flight_time_hours": pricing["flight_time_hours"],
+            "round_trip": req.round_trip,
+            "pricing": pricing,
+            "co2_metrics": co2_metrics
         })
 
     # Sort by total price
@@ -423,7 +502,8 @@ def list_charter_requests(user: Optional[dict] = Depends(get_current_user)):
     return [dict(r) for r in rows]
 
 @app.get("/api/charter-requests/{request_id}")
-def get_charter_request(request_id: int):
+def get_charter_request(request_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client", "broker", "operator")
     conn = get_db()
     row = conn.execute("""
     SELECT r.*,
@@ -442,6 +522,9 @@ def get_charter_request(request_id: int):
     if not row:
         conn.close()
         raise HTTPException(status_code=404, detail="Charter request not found")
+    if user["role"] == "client" and row["client_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only view your own charter requests")
 
     quotes = conn.execute("""
     SELECT q.*, a.model as aircraft_model, a.category as aircraft_category, a.tail_number,
@@ -461,8 +544,9 @@ def get_charter_request(request_id: int):
 
 @app.post("/api/charter-requests")
 def create_charter_request(req: CharterRequestCreate, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client")
     conn = get_db()
-    client_id = user["user_id"] if user else 1  # Default to Alexandre Mercer client if anonymous
+    client_id = user["user_id"]
     cursor = conn.cursor()
     cursor.execute("""
     INSERT INTO charter_requests (
@@ -479,7 +563,8 @@ def create_charter_request(req: CharterRequestCreate, user: Optional[dict] = Dep
     return {"message": "Charter request submitted successfully", "request_id": new_request_id}
 
 @app.put("/api/charter-requests/{request_id}/status")
-def update_charter_request_status(request_id: int, status_update: dict):
+def update_charter_request_status(request_id: int, status_update: dict, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker")
     new_status = status_update.get("status")
     if new_status not in ('pending', 'quoted', 'confirmed', 'completed', 'cancelled'):
         raise HTTPException(status_code=400, detail="Invalid status transition")
@@ -489,6 +574,22 @@ def update_charter_request_status(request_id: int, status_update: dict):
     conn.commit()
     conn.close()
     return {"message": f"Request status updated to {new_status}", "request_id": request_id, "status": new_status}
+
+@app.put("/api/charter-requests/{request_id}/cancel")
+def cancel_charter_request(request_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client", "broker")
+    conn = get_db()
+    row = conn.execute("SELECT * FROM charter_requests WHERE request_id = ?", (request_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Charter request not found")
+    if user["role"] == "client" and row["client_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only cancel your own charter requests")
+    conn.execute("UPDATE charter_requests SET status = 'cancelled' WHERE request_id = ?", (request_id,))
+    conn.commit()
+    conn.close()
+    return {"message": "Charter request cancelled", "request_id": request_id, "status": "cancelled"}
 
 # ----------------- QUOTES & BROKER APPROVALS -----------------
 
@@ -516,6 +617,7 @@ def list_quotes():
 
 @app.post("/api/quotes")
 def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker")
     conn = get_db()
     req_row = conn.execute("SELECT * FROM charter_requests WHERE request_id = ?", (quote.request_id,)).fetchone()
     ac_row = conn.execute("SELECT * FROM aircraft WHERE aircraft_id = ?", (quote.aircraft_id,)).fetchone()
@@ -530,11 +632,23 @@ def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_
 
     dist = haversine_distance_nm(origin["latitude"], origin["longitude"], dest["latitude"], dest["longitude"])
     fuel_stops = find_fuel_stops(dict(origin), dict(dest), ac_row["range_nm"], all_airports)
+    total_dist = dist
+    if fuel_stops:
+        waypoints = [dict(origin)] + fuel_stops + [dict(dest)]
+        total_dist = round(sum(
+            haversine_distance_nm(
+                waypoints[i]["latitude"], waypoints[i]["longitude"],
+                waypoints[i + 1]["latitude"], waypoints[i + 1]["longitude"]
+            )
+            for i in range(len(waypoints) - 1)
+        ), 1)
 
-    flight_time_h = estimate_flight_time_hours(dist, ac_row["speed_knots"], 0.5 + (0.75 * len(fuel_stops)))
-    pricing = calculate_quote_pricing(dist, flight_time_h, ac_row["hourly_rate"], quote.commission_rate, len(fuel_stops))
+    is_round_trip = quote.round_trip or bool(req_row["return_at"])
+    flight_time_h = estimate_flight_time_hours(total_dist, ac_row["speed_knots"], 0.5 + (0.75 * len(fuel_stops)))
+    commission_rate = quote.commission_rate if user["role"] == "broker" else 0.12
+    pricing = calculate_quote_pricing(total_dist, flight_time_h, ac_row["hourly_rate"], commission_rate, len(fuel_stops), is_round_trip)
 
-    broker_id = user["user_id"] if user and user["role"] == "broker" else 3
+    broker_id = user["user_id"] if user["role"] == "broker" else 3
     cursor = conn.cursor()
     cursor.execute("""
     INSERT INTO quotes (
@@ -543,8 +657,8 @@ def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_
         fuel_stops, status, approved_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     """, (
-        quote.request_id, quote.aircraft_id, broker_id, dist, flight_time_h,
-        pricing["base_price"], pricing["commission_amount"], quote.commission_rate,
+        quote.request_id, quote.aircraft_id, broker_id, total_dist, pricing["flight_time_hours"],
+        pricing["base_price"], pricing["commission_amount"], commission_rate,
         pricing["total_price"], json.dumps(fuel_stops), quote.status
     ))
     quote_id = cursor.lastrowid
@@ -558,8 +672,9 @@ def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_
 
 @app.put("/api/quotes/{quote_id}/approve")
 def approve_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker")
     conn = get_db()
-    broker_id = user["user_id"] if user else 3
+    broker_id = user["user_id"]
     conn.execute("""
     UPDATE quotes 
     SET status = 'approved', broker_id = ?, approved_at = CURRENT_TIMESTAMP 
@@ -575,18 +690,40 @@ def approve_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user
     return {"message": "Quote approved by broker", "quote_id": quote_id}
 
 @app.put("/api/quotes/{quote_id}/accept")
-def accept_quote(quote_id: int):
+def accept_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client")
     conn = get_db()
-    quote_row = conn.execute("SELECT * FROM quotes WHERE quote_id = ?", (quote_id,)).fetchone()
+    quote_row = conn.execute("""
+        SELECT q.*, r.client_id
+        FROM quotes q
+        JOIN charter_requests r ON r.request_id = q.request_id
+        WHERE q.quote_id = ?
+    """, (quote_id,)).fetchone()
     if not quote_row:
         conn.close()
         raise HTTPException(status_code=404, detail="Quote not found")
+    if quote_row["client_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only accept quotes for your own charter requests")
 
     conn.execute("UPDATE quotes SET status = 'accepted' WHERE quote_id = ?", (quote_id,))
     conn.execute("UPDATE charter_requests SET status = 'confirmed' WHERE request_id = ?", (quote_row["request_id"],))
     conn.commit()
     conn.close()
     return {"message": "Quote accepted. Booking status updated to CONFIRMED.", "quote_id": quote_id}
+
+@app.put("/api/quotes/{quote_id}/reject")
+def reject_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client", "broker")
+    conn = get_db()
+    quote_row = conn.execute("SELECT * FROM quotes WHERE quote_id = ?", (quote_id,)).fetchone()
+    if not quote_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Quote not found")
+    conn.execute("UPDATE quotes SET status = 'rejected' WHERE quote_id = ?", (quote_id,))
+    conn.commit()
+    conn.close()
+    return {"message": "Quote marked as rejected", "quote_id": quote_id}
 
 # ----------------- PDF QUOTE DOWNLOAD -----------------
 
@@ -718,8 +855,9 @@ def list_empty_legs(
 
 @app.post("/api/empty-legs")
 def create_empty_leg(deal: EmptyLegCreate, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "operator")
     conn = get_db()
-    operator_id = user["user_id"] if user else 2
+    operator_id = user["user_id"]
     cursor = conn.cursor()
     cursor.execute("""
     INSERT INTO empty_legs (
@@ -736,12 +874,62 @@ def create_empty_leg(deal: EmptyLegCreate, user: Optional[dict] = Depends(get_cu
     return {"message": "Empty-leg deal published successfully", "empty_leg_id": new_id}
 
 @app.put("/api/empty-legs/{deal_id}/book")
-def book_empty_leg(deal_id: int):
+def book_empty_leg(deal_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client")
     conn = get_db()
+    deal = conn.execute(
+        "SELECT status FROM empty_legs WHERE empty_leg_id = ?",
+        (deal_id,)
+    ).fetchone()
+    if not deal:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Empty-leg deal not found")
+    if deal["status"] != "available":
+        conn.close()
+        raise HTTPException(status_code=409, detail="This empty-leg deal is no longer available")
     conn.execute("UPDATE empty_legs SET status = 'booked' WHERE empty_leg_id = ?", (deal_id,))
     conn.commit()
     conn.close()
     return {"message": "Empty-leg flight successfully reserved!", "empty_leg_id": deal_id}
+
+@app.delete("/api/empty-legs/{deal_id}")
+def delete_empty_leg(deal_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "operator", "broker")
+    conn = get_db()
+    cur = conn.execute("DELETE FROM empty_legs WHERE empty_leg_id = ?", (deal_id,))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Empty leg deal not found")
+    return {"message": "Empty-leg deal removed", "empty_leg_id": deal_id}
+
+# ----------------- USER & OPERATOR VERIFICATION -----------------
+
+@app.get("/api/users")
+def list_users(user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker")
+    conn = get_db()
+    rows = conn.execute("""
+    SELECT user_id, full_name, email, role, status, company_name, phone, created_at
+    FROM users
+    ORDER BY role ASC, user_id ASC
+    """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.put("/api/users/{user_id}/status")
+def update_user_status(user_id: int, payload: dict, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker")
+    new_status = payload.get("status")
+    if new_status not in ("active", "verified", "pending", "suspended"):
+        raise HTTPException(status_code=400, detail="Invalid user status")
+    conn = get_db()
+    cur = conn.execute("UPDATE users SET status = ? WHERE user_id = ?", (new_status, user_id))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": f"User status updated to {new_status}", "user_id": user_id, "status": new_status}
 
 # ----------------- ANALYTICS & DASHBOARD STATS -----------------
 

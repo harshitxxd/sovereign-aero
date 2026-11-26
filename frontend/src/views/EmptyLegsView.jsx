@@ -10,9 +10,9 @@ import {
   MapPin,
   Plane
 } from 'lucide-react';
-import { api } from '../api';
+import { api, formatMoney } from '../api';
 
-export default function EmptyLegsView() {
+export default function EmptyLegsView({ currency = "USD" }) {
   const [deals, setDeals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchCity, setSearchCity] = useState('');
@@ -136,7 +136,7 @@ export default function EmptyLegsView() {
             <div>
               <h3 className="font-luxury font-bold text-white text-lg">Empty Leg Confirmed & Locked!</h3>
               <p className="text-slate-300 text-xs">
-                Deal #{bookedDeal.empty_leg_id} ({bookedDeal.origin_city} ➔ {bookedDeal.dest_city}) reserved on {bookedDeal.aircraft_model} for ${bookedDeal.discount_price.toLocaleString()}.
+                Deal #{bookedDeal.empty_leg_id} ({bookedDeal.origin_city} ➔ {bookedDeal.dest_city}) reserved on {bookedDeal.aircraft_model} for {formatMoney(bookedDeal.discount_price, currency)}.
               </p>
             </div>
           </div>
@@ -247,10 +247,10 @@ export default function EmptyLegsView() {
                   <div className="border-t border-navy-800 pt-3 flex items-center justify-between">
                     <div>
                       <span className="text-xs text-slate-500 line-through block">
-                        Reg: ${deal.regular_price.toLocaleString()}
+                        Reg: {formatMoney(deal.regular_price, currency)}
                       </span>
                       <span className="font-luxury font-bold text-2xl text-emerald-400">
-                        ${deal.discount_price.toLocaleString()}
+                        {formatMoney(deal.discount_price, currency)}
                       </span>
                     </div>
 
