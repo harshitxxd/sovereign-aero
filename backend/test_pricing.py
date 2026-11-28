@@ -1,4 +1,7 @@
 import unittest
+import uuid
+from fastapi import HTTPException
+from main import send_registration_otp, register, SendOtpRequest, RegisterRequest
 from pricing import (
     haversine_distance_nm,
     estimate_flight_time_hours,
@@ -147,6 +150,48 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
         ]
         stops = find_fuel_stops(origin, dest, 3400, candidates)
         self.assertEqual(len(stops), 2)
+
+    def test_email_otp_registration_flow(self):
+        test_email = f"otp_test_{uuid.uuid4().hex[:8]}@example.com"
+
+        # 1. Request OTP (runs in local dev fallback when SMTP_USER is unset)
+        otp_data = send_registration_otp(SendOtpRequest(
+            email=test_email,
+            full_name="Test Aviator"
+        ))
+        self.assertEqual(otp_data["delivery_mode"], "dev_fallback")
+        valid_otp = otp_data["dev_otp"]
+        self.assertEqual(len(valid_otp), 6)
+
+        # 2. Wrong OTP should fail with HTTPException(400)
+        wrong_otp = "000000" if valid_otp != "000000" else "111111"
+        with self.assertRaises(HTTPException) as ctx:
+            register(RegisterRequest(
+                full_name="Test Aviator",
+                email=test_email,
+                password="StrongPassword123",
+                otp_code=wrong_otp,
+                role="client"
+            ))
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        # 3. Valid OTP registers the user and returns a JWT
+        good_reg = register(RegisterRequest(
+            full_name="Test Aviator",
+            email=test_email,
+            password="StrongPassword123",
+            otp_code=valid_otp,
+            role="client"
+        ))
+        self.assertIn("access_token", good_reg)
+        self.assertEqual(good_reg["user"]["email"], test_email)
+
+        # Clean up test user and OTP rows from charter.db
+        conn = get_db()
+        conn.execute("DELETE FROM users WHERE email = ?", (test_email,))
+        conn.execute("DELETE FROM email_otps WHERE email = ?", (test_email,))
+        conn.commit()
+        conn.close()
 
 if __name__ == "__main__":
     unittest.main()

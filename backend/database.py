@@ -105,6 +105,16 @@ def init_db():
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS email_otps (
+        otp_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL,
+        otp_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER DEFAULT 0,
+        used INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_airports_iata ON airports(iata_code);
     CREATE INDEX IF NOT EXISTS idx_airports_icao ON airports(icao_code);
     CREATE INDEX IF NOT EXISTS idx_airports_city ON airports(city);
@@ -112,6 +122,7 @@ def init_db():
     CREATE INDEX IF NOT EXISTS idx_requests_client ON charter_requests(client_id);
     CREATE INDEX IF NOT EXISTS idx_quotes_request ON quotes(request_id);
     CREATE INDEX IF NOT EXISTS idx_empty_legs_status ON empty_legs(status);
+    CREATE INDEX IF NOT EXISTS idx_email_otps_email ON email_otps(email);
     """);
 
     conn.commit()

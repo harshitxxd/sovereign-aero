@@ -62,6 +62,13 @@ Set these environment variables before deploying:
 ```bash
 SOVEREIGN_JWT_SECRET=<long-random-secret>
 SOVEREIGN_CORS_ORIGINS=https://your-frontend-domain.example
+
+# Optional: Enable real Email OTP delivery via Gmail App Password (falls back to terminal log if blank)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your-gmail@gmail.com
+SMTP_PASS=your-16-char-app-password
+SMTP_FROM=your-gmail@gmail.com
 ```
 
 The JWT secret must remain private and be kept stable across backend restarts. Local development uses

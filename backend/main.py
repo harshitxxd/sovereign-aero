@@ -1,6 +1,10 @@
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
+import time
 from typing import Optional, List
 from fastapi import FastAPI, HTTPException, Depends, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,6 +26,7 @@ from auth import (
     decode_access_token
 )
 from pdf_generator import generate_charter_quote_pdf
+from email_service import send_otp_email
 
 app = FastAPI(
     title="Sovereign Aero - Private Jet Charter Brokerage API",
@@ -78,10 +83,15 @@ class LoginRequest(BaseModel):
     email: str
     password: str
 
+class SendOtpRequest(BaseModel):
+    email: str
+    full_name: Optional[str] = None
+
 class RegisterRequest(BaseModel):
     full_name: str
     email: str
     password: str
+    otp_code: str
     role: str = "client"
     company_name: Optional[str] = None
     phone: Optional[str] = None
@@ -170,30 +180,114 @@ def login(req: LoginRequest):
         }
     }
 
+def hash_otp_code(email: str, otp_code: str) -> str:
+    return hashlib.sha256(f"{email.lower().strip()}:{otp_code.strip()}".encode("utf-8")).hexdigest()
+
+
+@app.post("/api/auth/send-otp")
+def send_registration_otp(req: SendOtpRequest):
+    email = req.email.lower().strip()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address")
+
+    conn = get_db()
+    existing = conn.execute("SELECT user_id FROM users WHERE email = ?", (email,)).fetchone()
+    if existing:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Email is already registered")
+
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    otp_hash = hash_otp_code(email, otp_code)
+    expires_at = int(time.time()) + 600  # 10 minutes
+
+    # Invalidate any prior unused OTPs for this email
+    conn.execute("UPDATE email_otps SET used = 1 WHERE email = ? AND used = 0", (email,))
+    conn.execute(
+        "INSERT INTO email_otps (email, otp_hash, expires_at) VALUES (?, ?, ?)",
+        (email, otp_hash, expires_at),
+    )
+    conn.commit()
+    conn.close()
+
+    try:
+        delivery = send_otp_email(email, otp_code, req.full_name)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to send verification email: {exc}")
+
+    response = {
+        "message": delivery["message"],
+        "delivery_mode": delivery["delivery_mode"],
+        "expires_in_seconds": 600,
+    }
+    if delivery.get("delivery_mode") == "dev_fallback":
+        response["dev_otp"] = delivery["dev_otp"]
+    return response
+
+
 @app.post("/api/auth/register")
 def register(req: RegisterRequest):
     if req.role not in ('client', 'operator', 'broker'):
         raise HTTPException(status_code=400, detail="Role must be client, operator, or broker")
-    
+
+    email = req.email.lower().strip()
+    otp_code = req.otp_code.strip()
+    if not otp_code:
+        raise HTTPException(status_code=400, detail="Email OTP verification code is required")
+
     conn = get_db()
-    existing = conn.execute("SELECT user_id FROM users WHERE email = ?", (req.email.lower().strip(),)).fetchone()
+    existing = conn.execute("SELECT user_id FROM users WHERE email = ?", (email,)).fetchone()
     if existing:
         conn.close()
         raise HTTPException(status_code=400, detail="Email is already registered")
-    
+
+    otp_row = conn.execute(
+        """
+        SELECT * FROM email_otps
+        WHERE email = ? AND used = 0
+        ORDER BY otp_id DESC
+        LIMIT 1
+        """,
+        (email,),
+    ).fetchone()
+
+    if not otp_row:
+        conn.close()
+        raise HTTPException(status_code=400, detail="No active verification code found. Please request a new OTP.")
+
+    if int(time.time()) > otp_row["expires_at"]:
+        conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+        conn.commit()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new OTP.")
+
+    if otp_row["attempts"] >= 5:
+        conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+        conn.commit()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Too many failed attempts. Please request a new OTP.")
+
+    expected_hash = hash_otp_code(email, otp_code)
+    if not hmac.compare_digest(expected_hash, otp_row["otp_hash"]):
+        conn.execute("UPDATE email_otps SET attempts = attempts + 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+        conn.commit()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid OTP code. Please check and try again.")
+
+    # Mark OTP as verified/used and create user
+    conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
     hashed = hash_password(req.password)
     cursor = conn.cursor()
     cursor.execute("""
-    INSERT INTO users (full_name, email, password_hash, role, company_name, phone)
-    VALUES (?, ?, ?, ?, ?, ?)
-    """, (req.full_name, req.email.lower().strip(), hashed, req.role, req.company_name, req.phone))
+    INSERT INTO users (full_name, email, password_hash, role, status, company_name, phone)
+    VALUES (?, ?, ?, ?, 'active', ?, ?)
+    """, (req.full_name, email, hashed, req.role, req.company_name, req.phone))
     user_id = cursor.lastrowid
     conn.commit()
     conn.close()
 
     token = create_access_token({
         "user_id": user_id,
-        "email": req.email,
+        "email": email,
         "role": req.role,
         "full_name": req.full_name
     })
@@ -204,7 +298,7 @@ def register(req: RegisterRequest):
         "user": {
             "user_id": user_id,
             "full_name": req.full_name,
-            "email": req.email,
+            "email": email,
             "role": req.role,
             "company_name": req.company_name
         }

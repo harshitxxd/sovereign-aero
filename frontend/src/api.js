@@ -62,6 +62,16 @@ export const api = {
     return data;
   },
 
+  sendOtp: async (payload) => {
+    const res = await fetch(`${API_BASE}/auth/send-otp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Failed to send verification OTP"));
+    return res.json();
+  },
+
   register: async (payload) => {
     const res = await fetch(`${API_BASE}/auth/register`, {
       method: "POST",
