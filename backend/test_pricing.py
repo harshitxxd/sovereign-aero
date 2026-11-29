@@ -1,5 +1,6 @@
 import unittest
 import uuid
+from unittest.mock import patch
 from fastapi import HTTPException
 from main import send_registration_otp, register, SendOtpRequest, RegisterRequest
 from pricing import (
@@ -155,12 +156,21 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
         test_email = f"otp_test_{uuid.uuid4().hex[:8]}@example.com"
 
         # 1. Request OTP (runs in local dev fallback when SMTP_USER is unset)
-        otp_data = send_registration_otp(SendOtpRequest(
-            email=test_email,
-            full_name="Test Aviator"
-        ))
+        with (
+            patch("main.send_otp_email", return_value={
+                "sent": False,
+                "delivery_mode": "dev_fallback",
+                "dev_otp": "123456",
+                "message": "SMTP not configured. Verification code generated in local dev mode.",
+            }),
+            patch("main.secrets.randbelow", return_value=23456),
+        ):
+            otp_data = send_registration_otp(SendOtpRequest(
+                email=test_email,
+                full_name="Test Aviator"
+            ))
         self.assertEqual(otp_data["delivery_mode"], "dev_fallback")
-        valid_otp = otp_data["dev_otp"]
+        valid_otp = "123456"
         self.assertEqual(len(valid_otp), 6)
 
         # 2. Wrong OTP should fail with HTTPException(400)
@@ -169,7 +179,7 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
             register(RegisterRequest(
                 full_name="Test Aviator",
                 email=test_email,
-                password="StrongPassword123",
+                password="StrongPassword123!",
                 otp_code=wrong_otp,
                 role="client"
             ))
@@ -179,7 +189,7 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
         good_reg = register(RegisterRequest(
             full_name="Test Aviator",
             email=test_email,
-            password="StrongPassword123",
+            password="StrongPassword123!",
             otp_code=valid_otp,
             role="client"
         ))

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, CircleMarker, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, CircleMarker, useMap, ZoomControl } from 'react-leaflet';
 import L from 'leaflet';
 import { Layers, Plane } from 'lucide-react';
 
@@ -295,9 +295,10 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
       <MapContainer
         center={hasRoute ? [origin.latitude, origin.longitude] : defaultCenter}
         zoom={hasRoute ? 4 : 3}
-        scrollWheelZoom={false}
+        scrollWheelZoom={true}
         className="h-full w-full"
       >
+        <ZoomControl position="topright" />
         <TileLayer
           key={selectedTheme}
           attribution={currentTile.attribution}

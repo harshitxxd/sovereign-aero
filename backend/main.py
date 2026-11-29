@@ -1,14 +1,17 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
 import time
+import uuid
 from typing import Optional, List
-from fastapi import FastAPI, HTTPException, Depends, Query, Response
+from fastapi import FastAPI, HTTPException, Depends, Query, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel, Field
 
 from database import get_db, init_db
@@ -34,6 +37,148 @@ app = FastAPI(
     version="1.0.0"
 )
 
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(self)"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-site"
+        # Content-Security-Policy: restrict sources to prevent XSS
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; "  # Tailwind/Vite injects inline styles
+            "img-src 'self' data: https:; "
+            "font-src 'self' data:; "
+            "connect-src 'self' https:; "
+            "frame-ancestors 'none';"
+        )
+        if request.url.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
+
+# Request ID middleware for tracing
+class RequestIDMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        request_id = request.headers.get("x-request-id", str(uuid.uuid4())[:8])
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+
+# Request size limit middleware (1 MB)
+class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    MAX_SIZE = 1_048_576  # 1 MB
+
+    async def dispatch(self, request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length and int(content_length) > self.MAX_SIZE:
+            raise HTTPException(413, "Request too large (max 1 MB)")
+        return await call_next(request)
+
+
+app.add_middleware(RequestIDMiddleware)
+app.add_middleware(RequestSizeLimitMiddleware)
+
+
+# Structured JSON logging with PII redaction
+class JSONFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        log = {
+            "timestamp": self.formatTime(record),
+            "level": record.levelname,
+            "request_id": getattr(record, "request_id", None),
+            "message": record.getMessage(),
+        }
+        # Redact common PII fields from message
+        msg_lower = log["message"].lower()
+        for key in ("email", "password", "token", "authorization", "otp", "secret"):
+            if key in msg_lower:
+                log["message"] = "[REDACTED]"
+                break
+        return json.dumps(log)
+
+
+handler = logging.StreamHandler()
+handler.setFormatter(JSONFormatter())
+logging.basicConfig(handlers=[handler], level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+login_attempts = {}
+otp_request_attempts = {}
+# Account lockout tracking (per email, 15 min window, 5 failures)
+failed_login_attempts = {}
+
+
+def client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return "local-test"
+    forwarded = request.headers.get("x-forwarded-for")
+    return forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+
+
+def is_rate_limited(bucket: dict, key: str, limit: int, window_seconds: int) -> bool:
+    now = time.time()
+    timestamps = [timestamp for timestamp in bucket.get(key, []) if timestamp > now - window_seconds]
+    if len(timestamps) >= limit:
+        bucket[key] = timestamps
+        return True
+    timestamps.append(now)
+    bucket[key] = timestamps
+    return False
+
+
+# Password validation with detailed feedback
+def validate_password(password: str) -> list[str]:
+    errors = []
+    if len(password) < 12:
+        errors.append("at least 12 characters")
+    if not any(c.isupper() for c in password):
+        errors.append("one uppercase letter")
+    if not any(c.islower() for c in password):
+        errors.append("one lowercase letter")
+    if not any(c.isdigit() for c in password):
+        errors.append("one number")
+    if not any(c in "!@#$%^&*()_+-=[]{}|;:,.<>?" for c in password):
+        errors.append("one special character")
+    return errors
+
+
+# Account lockout helpers (per email, 15 min window, 5 failures)
+LOCKOUT_WINDOW = 15 * 60
+MAX_FAILED_ATTEMPTS = 5
+
+
+def is_account_locked(email: str) -> bool:
+    email = email.lower()
+    now = time.time()
+    attempts = failed_login_attempts.get(email, [])
+    recent = [t for t in attempts if t > now - LOCKOUT_WINDOW]
+    return len(recent) >= MAX_FAILED_ATTEMPTS
+
+
+def record_failed_login(email: str):
+    email = email.lower()
+    now = time.time()
+    attempts = failed_login_attempts.get(email, [])
+    recent = [t for t in attempts if t > now - LOCKOUT_WINDOW]
+    recent.append(now)
+    failed_login_attempts[email] = recent
+
+
+def clear_failed_logins(email: str):
+    failed_login_attempts.pop(email.lower(), None)
+
 @app.on_event("startup")
 def startup_initialize_database():
     init_db()
@@ -50,8 +195,8 @@ app.add_middleware(
         if origin.strip()
     ],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Accept"],
 )
 
 security = HTTPBearer(auto_error=False)
@@ -69,7 +214,10 @@ def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depen
     conn.close()
     if not user:
         raise HTTPException(status_code=401, detail="User account not found")
-    return dict(user)
+    user_data = dict(user)
+    if user_data["status"] in ("suspended", "pending"):
+        raise HTTPException(status_code=403, detail="This account is not authorized to access the system")
+    return user_data
 
 def require_roles(user: Optional[dict], *roles: str):
     if not user:
@@ -152,21 +300,35 @@ class AircraftUpdate(BaseModel):
 # ----------------- AUTH ENDPOINTS -----------------
 
 @app.post("/api/auth/login")
-def login(req: LoginRequest):
+def login(req: LoginRequest, request: Request = None):
+    ip = client_ip(request)
+    if is_rate_limited(login_attempts, ip, 10, 15 * 60):
+        raise HTTPException(status_code=429, detail="Too many login attempts. Please try again later.")
+
+    email = req.email.lower().strip()
+    # Account lockout check (per email)
+    if is_account_locked(email):
+        raise HTTPException(status_code=429, detail="Account temporarily locked. Try again in 15 minutes.")
+
     conn = get_db()
-    user = conn.execute("SELECT * FROM users WHERE email = ?", (req.email.lower().strip(),)).fetchone()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     conn.close()
 
     if not user or not verify_password(req.password, user["password_hash"]):
+        record_failed_login(email)
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    
+    if user["status"] in ("suspended", "pending"):
+        raise HTTPException(status_code=403, detail="This account is not authorized to access the system")
+
+    clear_failed_logins(email)
+
     token = create_access_token({
         "user_id": user["user_id"],
         "email": user["email"],
         "role": user["role"],
         "full_name": user["full_name"]
     })
-    
+
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -185,7 +347,11 @@ def hash_otp_code(email: str, otp_code: str) -> str:
 
 
 @app.post("/api/auth/send-otp")
-def send_registration_otp(req: SendOtpRequest):
+def send_registration_otp(req: SendOtpRequest, request: Request = None):
+    ip = client_ip(request)
+    if is_rate_limited(otp_request_attempts, ip, 5, 60 * 60):
+        raise HTTPException(status_code=429, detail="Too many verification requests. Please try again later.")
+
     email = req.email.lower().strip()
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(status_code=400, detail="Please enter a valid email address")
@@ -219,8 +385,6 @@ def send_registration_otp(req: SendOtpRequest):
         "delivery_mode": delivery["delivery_mode"],
         "expires_in_seconds": 600,
     }
-    if delivery.get("delivery_mode") == "dev_fallback":
-        response["dev_otp"] = delivery["dev_otp"]
     return response
 
 
@@ -228,6 +392,10 @@ def send_registration_otp(req: SendOtpRequest):
 def register(req: RegisterRequest):
     if req.role not in ('client', 'operator', 'broker'):
         raise HTTPException(status_code=400, detail="Role must be client, operator, or broker")
+
+    errors = validate_password(req.password)
+    if errors:
+        raise HTTPException(status_code=400, detail=f"Password must contain: {', '.join(errors)}")
 
     email = req.email.lower().strip()
     otp_code = req.otp_code.strip()
@@ -277,10 +445,11 @@ def register(req: RegisterRequest):
     conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
     hashed = hash_password(req.password)
     cursor = conn.cursor()
+    initial_status = "active" if req.role == "client" else "pending"
     cursor.execute("""
     INSERT INTO users (full_name, email, password_hash, role, status, company_name, phone)
-    VALUES (?, ?, ?, ?, 'active', ?, ?)
-    """, (req.full_name, email, hashed, req.role, req.company_name, req.phone))
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (req.full_name, email, hashed, req.role, initial_status, req.company_name, req.phone))
     user_id = cursor.lastrowid
     conn.commit()
     conn.close()
@@ -688,7 +857,8 @@ def cancel_charter_request(request_id: int, user: Optional[dict] = Depends(get_c
 # ----------------- QUOTES & BROKER APPROVALS -----------------
 
 @app.get("/api/quotes")
-def list_quotes():
+def list_quotes(user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker", "operator")
     conn = get_db()
     quotes = conn.execute("""
     SELECT q.*,
@@ -822,10 +992,12 @@ def reject_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)
 # ----------------- PDF QUOTE DOWNLOAD -----------------
 
 @app.get("/api/quotes/{quote_id}/pdf")
-def download_quote_pdf(quote_id: int):
+def download_quote_pdf(quote_id: int, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client", "broker")
     conn = get_db()
     quote = conn.execute("""
     SELECT q.*,
+           r.client_id,
            r.departure_at, r.passenger_count, r.notes as request_notes,
            o.name as origin_name, o.city as origin_city, o.country as origin_country, o.iata_code as origin_iata, o.icao_code as origin_icao,
            d.name as dest_name, d.city as dest_city, d.country as dest_country, d.iata_code as dest_iata, d.icao_code as dest_icao,
@@ -845,6 +1017,8 @@ def download_quote_pdf(quote_id: int):
 
     if not quote:
         raise HTTPException(status_code=404, detail="Quote not found")
+    if user["role"] == "client" and quote["client_id"] != user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only download your own quotes")
 
     fuel_stops = []
     try:
@@ -1028,7 +1202,8 @@ def update_user_status(user_id: int, payload: dict, user: Optional[dict] = Depen
 # ----------------- ANALYTICS & DASHBOARD STATS -----------------
 
 @app.get("/api/stats")
-def get_dashboard_stats():
+def get_dashboard_stats(user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "broker")
     conn = get_db()
     total_requests = conn.execute("SELECT COUNT(*) FROM charter_requests").fetchone()[0]
     pending_requests = conn.execute("SELECT COUNT(*) FROM charter_requests WHERE status = 'pending'").fetchone()[0]

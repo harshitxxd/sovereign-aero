@@ -5,10 +5,21 @@ import os
 import secrets
 from typing import Optional, Dict
 
-# Secret key for JWT signing. Set this in the environment for every deployment.
-SECRET_KEY = os.getenv("SOVEREIGN_JWT_SECRET", "development-only-change-this-secret")
+# Secret key for JWT signing. Must be set in environment - no default for security.
+SECRET_KEY = os.getenv("SOVEREIGN_JWT_SECRET")
+if not SECRET_KEY:
+    raise RuntimeError("SOVEREIGN_JWT_SECRET environment variable must be set")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_SECONDS = 60 * 60 * 24 * 7  # 7 days
+
+# Secure cookie settings for JWT (when migrating from localStorage)
+SECURE_COOKIE_SETTINGS = {
+    "httponly": True,
+    "secure": True,           # Requires HTTPS
+    "samesite": "lax",        # CSRF protection
+    "max_age": ACCESS_TOKEN_EXPIRE_SECONDS,
+    "path": "/",
+}
 
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
