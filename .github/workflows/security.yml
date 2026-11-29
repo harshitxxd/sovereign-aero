@@ -31,7 +31,9 @@ jobs:
           cd frontend
           npm ci
       - name: Run npm audit
-        run: npm audit --audit-level=high
+        run: |
+          cd frontend
+          npm audit --audit-level=high
 
   secret-scan:
     name: Secret Detection
