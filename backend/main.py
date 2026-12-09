@@ -7,10 +7,13 @@ import secrets
 import sqlite3
 import time
 import uuid
+from pathlib import Path
 from typing import Optional, List
 from fastapi import FastAPI, HTTPException, Depends, Query, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -54,9 +57,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self'; "
-            "style-src 'self' 'unsafe-inline'; "  # Tailwind/Vite injects inline styles
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; "
             "img-src 'self' data: https:; "
-            "font-src 'self' data:; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
             "connect-src 'self' https:; "
             "frame-ancestors 'none';"
         )
@@ -1448,6 +1451,28 @@ def get_dashboard_stats(user: Optional[dict] = Depends(get_current_user)):
         "total_revenue": round(total_revenue, 2),
         "total_commission": round(total_commission, 2)
     }
+
+
+# Serve built React frontend in single-service production deployments
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if FRONTEND_DIST.is_dir():
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+    for static_sub in ("aircraft", "videos"):
+        sub_dir = FRONTEND_DIST / static_sub
+        if sub_dir.is_dir():
+            app.mount(f"/{static_sub}", StaticFiles(directory=str(sub_dir)), name=static_sub)
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_file() and FRONTEND_DIST.resolve() in candidate.parents:
+            return FileResponse(str(candidate))
+        return FileResponse(str(FRONTEND_DIST / "index.html"))
+
 
 if __name__ == "__main__":
     import uvicorn
