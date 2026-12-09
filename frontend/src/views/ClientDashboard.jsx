@@ -13,11 +13,11 @@ import FlightRouteMap from '../components/FlightRouteMap';
 import { api, formatMoney } from '../api';
 
 const STATUS_CONFIG = {
-  pending: { label: 'Pending Broker Review', color: 'text-amber-400 bg-amber-500/10 border-amber-500/30' },
-  quoted: { label: 'Quoted & Ready', color: 'text-blue-400 bg-blue-500/10 border-blue-500/30' },
-  confirmed: { label: 'Booking Confirmed', color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' },
-  completed: { label: 'Flight Completed', color: 'text-purple-400 bg-purple-500/10 border-purple-500/30' },
-  cancelled: { label: 'Cancelled', color: 'text-red-400 bg-red-500/10 border-red-500/30' },
+  pending: { label: 'Pending Broker Review', color: 'text-amber-700 bg-amber-50 border-amber-200' },
+  quoted: { label: 'Quoted & Ready', color: 'text-blue-700 bg-blue-50 border-blue-200' },
+  confirmed: { label: 'Booking Confirmed', color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  completed: { label: 'Flight Completed', color: 'text-purple-700 bg-purple-50 border-purple-200' },
+  cancelled: { label: 'Cancelled', color: 'text-red-700 bg-red-50 border-red-200' },
 };
 
 export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }) {
@@ -25,6 +25,8 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
   const [loading, setLoading] = useState(true);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setActionError] = useState(null);
+  const [actionSuccess, setActionSuccess] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
 
   useEffect(() => {
@@ -61,11 +63,14 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
 
   const handleAcceptQuote = async (quoteId) => {
     setActionLoading(true);
+    setActionError(null);
+    setActionSuccess(null);
     try {
       await api.acceptQuote(quoteId);
+      setActionSuccess(`Quote #QUO-${quoteId} accepted and booking confirmed.`);
       await loadRequests(selectedRequest.request_id);
     } catch (err) {
-      alert("Error accepting quote: " + err.message);
+      setActionError("Error accepting quote: " + err.message);
     } finally {
       setActionLoading(false);
     }
@@ -73,11 +78,14 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
 
   const handleRejectQuote = async (quoteId) => {
     setActionLoading(true);
+    setActionError(null);
+    setActionSuccess(null);
     try {
       await api.rejectQuote(quoteId);
+      setActionSuccess(`Quote #QUO-${quoteId} declined.`);
       await loadRequests(selectedRequest.request_id);
     } catch (err) {
-      alert("Error rejecting quote: " + err.message);
+      setActionError("Error rejecting quote: " + err.message);
     } finally {
       setActionLoading(false);
     }
@@ -85,11 +93,14 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
 
   const handleCancelRequest = async (requestId) => {
     setActionLoading(true);
+    setActionError(null);
+    setActionSuccess(null);
     try {
       await api.cancelCharterRequest(requestId);
+      setActionSuccess(`Charter request #REQ-${requestId} cancelled.`);
       await loadRequests(requestId);
     } catch (err) {
-      alert("Error cancelling request: " + err.message);
+      setActionError("Error cancelling request: " + err.message);
     } finally {
       setActionLoading(false);
     }
@@ -99,7 +110,6 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
     statusFilter === 'all' ? true : r.status === statusFilter
   );
 
-  // Parse fuel stops from first active quote for map overlay
   const activeQuote = selectedRequest?.quotes?.[0] || null;
   let parsedFuelStops = [];
   if (activeQuote?.fuel_stops) {
@@ -112,61 +122,76 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
 
   return (
     <div className="space-y-8 pb-16">
-      
       {/* Header */}
-      <div className="border-b border-navy-800 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <span className="text-gold-400 font-mono text-xs uppercase tracking-widest font-semibold block mb-1">
+          <span className="text-blue-700 font-mono text-xs uppercase tracking-widest font-bold block mb-1">
             Private Client Portal
           </span>
-          <h1 className="text-3xl font-luxury font-bold text-white tracking-wide">
+          <h1 className="text-4xl font-luxury font-bold text-slate-900">
             Charter Requests &amp; Approved Quotes
           </h1>
-          <p className="text-slate-300 text-sm mt-1">
+          <p className="text-slate-600 text-sm mt-1">
             Review live quotes prepared by your dedicated Sovereign broker, inspect route maps, confirm bookings, and download PDF dossiers.
           </p>
         </div>
 
         <button
           onClick={onNavigateToSearch}
-          className="px-4 py-2.5 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all flex items-center gap-2 shadow-lg shadow-gold-500/20"
+          className="px-4 py-2.5 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider flex items-center gap-2"
         >
           <Plane className="w-4 h-4" /> New Flight Request
         </button>
       </div>
 
+      {actionSuccess && (
+        <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl text-emerald-800 text-xs flex items-center justify-between shadow-sm">
+          <span className="flex items-center gap-2 font-medium">
+            <CheckCircle className="w-4 h-4 text-emerald-600" />
+            {actionSuccess}
+          </span>
+          <button onClick={() => setActionSuccess(null)} className="text-slate-500 hover:text-slate-900 font-bold">✕</button>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="bg-red-50 border border-red-200 p-4 rounded-2xl text-red-700 text-xs flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="text-red-700 hover:text-red-900 font-bold">✕</button>
+        </div>
+      )}
+
       {loading ? (
-        <div className="p-12 text-center text-slate-400 animate-pulse font-luxury text-lg">
+        <div className="p-12 text-center text-slate-500 animate-pulse font-luxury text-xl">
           Loading client charter dossier...
         </div>
       ) : requests.length === 0 ? (
-        <div className="bg-navy-950 border border-navy-800 rounded-2xl p-12 text-center">
-          <Plane className="w-12 h-12 text-slate-500 mx-auto mb-3 -rotate-45" />
-          <h3 className="font-luxury font-bold text-lg text-white">No Charter Requests Active</h3>
-          <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-sm">
+          <Plane className="w-12 h-12 text-slate-400 mx-auto mb-3 -rotate-45" />
+          <h3 className="font-luxury font-bold text-2xl text-slate-900">No Charter Requests Active</h3>
+          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
             You currently have no flight requests. Use the search tool to calculate instant quotes and book a mission.
           </p>
           <button
             onClick={onNavigateToSearch}
-            className="mt-5 px-5 py-2.5 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 transition"
+            className="mt-5 px-5 py-2.5 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider"
           >
             Search &amp; Book Flight
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          
-          {/* Requests List Column */}
+          {/* Requests List */}
           <div className="lg:col-span-1 space-y-3">
             <div className="flex flex-wrap gap-1.5">
               {['all', 'pending', 'quoted', 'confirmed', 'completed', 'cancelled'].map((st) => (
                 <button
                   key={st}
                   onClick={() => setStatusFilter(st)}
-                  className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition ${
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider transition ${
                     statusFilter === st
-                      ? 'gold-gradient-bg text-navy-950'
-                      : 'bg-navy-900 text-slate-400 hover:text-white'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {st}
@@ -174,7 +199,7 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
               ))}
             </div>
 
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
               Mission Requests ({filteredRequests.length})
             </h3>
 
@@ -187,14 +212,14 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                   <div
                     key={req.request_id}
                     onClick={() => handleSelectRequest(req.request_id)}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                       isSelected
-                        ? 'bg-navy-850 border-gold-500 shadow-lg shadow-gold-500/10'
-                        : 'bg-navy-950/80 border-navy-800 hover:border-gold-500/30'
+                        ? 'bg-white border-blue-600 ring-2 ring-blue-600/15 shadow-md'
+                        : 'bg-white border-slate-200 hover:border-blue-300 shadow-sm'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-mono text-gold-400 font-bold">
+                      <span className="text-[11px] font-mono text-blue-700 font-bold">
                         #REQ-{req.request_id.toString().padStart(4, '0')}
                       </span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusInfo.color}`}>
@@ -202,22 +227,22 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 text-sm font-bold text-white mb-2">
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-2">
                       <span>{req.origin_city} ({req.origin_iata})</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-gold-400" />
+                      <ArrowRight className="w-3.5 h-3.5 text-blue-600" />
                       <span>{req.dest_city} ({req.dest_iata})</span>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-slate-400 border-t border-navy-800 pt-2">
+                    <div className="flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-2">
                       <span className="flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
                         {req.departure_at.split(' ')[0]}
                       </span>
                       <span className="flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5 text-slate-500" />
+                        <Users className="w-3.5 h-3.5 text-slate-400" />
                         {req.passenger_count} Pax
                       </span>
-                      <span className="text-gold-400 font-semibold">
+                      <span className="text-blue-700 font-semibold">
                         {req.quotes_count} {req.quotes_count === 1 ? 'Quote' : 'Quotes'}
                       </span>
                     </div>
@@ -227,16 +252,14 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
             </div>
           </div>
 
-          {/* Request Details & Quotes Received Column */}
+          {/* Request Details */}
           <div className="lg:col-span-2">
             {selectedRequest ? (
-              <div className="bg-navy-950 border border-gold-500/30 rounded-2xl p-6 shadow-2xl space-y-6">
-                
-                {/* Mission Header */}
-                <div className="border-b border-navy-800 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-6">
+                <div className="border-b border-slate-200 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-gold-400 bg-gold-500/10 px-2.5 py-1 rounded-md border border-gold-500/20">
+                      <span className="text-xs font-mono font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
                         MISSION #REQ-{selectedRequest.request_id}
                       </span>
                       <span className={`text-xs font-bold px-3 py-1 rounded-full border ${STATUS_CONFIG[selectedRequest.status]?.color}`}>
@@ -247,19 +270,18 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                           type="button"
                           disabled={actionLoading}
                           onClick={() => handleCancelRequest(selectedRequest.request_id)}
-                          className="text-[11px] text-red-400 hover:text-red-300 border border-red-500/30 bg-red-500/10 px-2.5 py-1 rounded-full flex items-center gap-1 transition"
+                          className="text-[11px] text-red-700 hover:bg-red-100 border border-red-200 bg-red-50 px-2.5 py-1 rounded-full flex items-center gap-1 transition font-semibold"
                         >
                           <XCircle className="w-3.5 h-3.5" /> Cancel Request
                         </button>
                       )}
                     </div>
-                    <h2 className="text-2xl font-luxury font-bold text-white mt-2">
-                      {selectedRequest.origin_city} ➔ {selectedRequest.dest_city}
+                    <h2 className="text-3xl font-luxury font-bold text-slate-900 mt-2">
+                      {selectedRequest.origin_city} → {selectedRequest.dest_city}
                     </h2>
                   </div>
 
-                  {/* Booking Workflow Pipeline Steps */}
-                  <div className="flex items-center gap-1 bg-navy-900 p-2 rounded-xl border border-navy-800 text-[10px] uppercase font-bold tracking-wider">
+                  <div className="flex items-center gap-1 bg-slate-100 p-2 rounded-xl border border-slate-200 text-[10px] uppercase font-bold tracking-wider">
                     {['pending', 'quoted', 'confirmed', 'completed'].map((st, i) => {
                       const stages = ['pending', 'quoted', 'confirmed', 'completed'];
                       const currentIdx = stages.indexOf(selectedRequest.status);
@@ -269,41 +291,39 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                       return (
                         <div key={st} className="flex items-center gap-1">
                           <span className={`px-2 py-0.5 rounded-md ${
-                            isPastOrCurrent ? 'bg-gold-500 text-navy-950' : 'text-slate-500'
+                            isPastOrCurrent ? 'bg-blue-600 text-white' : 'text-slate-400'
                           }`}>
                             {st}
                           </span>
-                          {i < 3 && <span className="text-slate-600">›</span>}
+                          {i < 3 && <span className="text-slate-400">›</span>}
                         </div>
                       );
                     })}
                   </div>
                 </div>
 
-                {/* Details Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-navy-900/60 p-4 rounded-xl border border-navy-800 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200/80 text-xs">
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Departure</span>
-                    <span className="font-bold text-white">{selectedRequest.departure_at}</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-wider block">Departure</span>
+                    <span className="font-bold text-slate-900">{selectedRequest.departure_at}</span>
                     {selectedRequest.return_at && (
-                      <span className="text-[10px] text-emerald-400 block mt-0.5">Return: {selectedRequest.return_at}</span>
+                      <span className="text-[10px] text-emerald-700 font-semibold block mt-0.5">Return: {selectedRequest.return_at}</span>
                     )}
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Origin Airport</span>
-                    <span className="font-bold text-white">{selectedRequest.origin_iata} - {selectedRequest.origin_name}</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-wider block">Origin Airport</span>
+                    <span className="font-bold text-slate-900">{selectedRequest.origin_iata} - {selectedRequest.origin_name}</span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Destination Airport</span>
-                    <span className="font-bold text-white">{selectedRequest.dest_iata} - {selectedRequest.dest_name}</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-wider block">Destination Airport</span>
+                    <span className="font-bold text-slate-900">{selectedRequest.dest_iata} - {selectedRequest.dest_name}</span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Passengers</span>
-                    <span className="font-bold text-white">{selectedRequest.passenger_count} Guests</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-semibold tracking-wider block">Passengers</span>
+                    <span className="font-bold text-slate-900">{selectedRequest.passenger_count} Guests</span>
                   </div>
                 </div>
 
-                {/* Live Mission Route Map */}
                 <FlightRouteMap
                   origin={{
                     latitude: selectedRequest.origin_lat,
@@ -327,24 +347,23 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                 />
 
                 {selectedRequest.notes && (
-                  <div className="text-xs text-slate-300 bg-navy-900/40 p-3 rounded-lg border border-navy-850">
-                    <span className="text-gold-400 font-semibold block mb-0.5">Client Mission Notes:</span>
+                  <div className="text-xs text-slate-700 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    <span className="text-blue-700 font-bold block mb-0.5">Client Mission Notes:</span>
                     {selectedRequest.notes}
                   </div>
                 )}
 
-                {/* Quotes Received Section */}
                 <div className="space-y-4 pt-2">
-                  <h3 className="font-luxury font-bold text-lg text-white flex items-center justify-between">
+                  <h3 className="font-luxury font-bold text-2xl text-slate-900 flex items-center justify-between">
                     <span>Brokerage Quotes for this Mission</span>
-                    <span className="text-xs font-mono text-slate-400 font-normal">
+                    <span className="text-xs font-mono text-slate-500 font-normal">
                       {selectedRequest.quotes?.length || 0} Quotes Available
                     </span>
                   </h3>
 
                   {(!selectedRequest.quotes || selectedRequest.quotes.length === 0) ? (
-                    <div className="bg-navy-900/40 border border-navy-800 rounded-xl p-8 text-center text-xs text-slate-400">
-                      <Clock className="w-8 h-8 text-gold-400 mx-auto mb-2 animate-pulse" />
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+                      <Clock className="w-8 h-8 text-blue-600 mx-auto mb-2 animate-pulse" />
                       Our broker is currently reviewing operator availability and pricing for this itinerary.
                       You will receive notification once official quotes are ready.
                     </div>
@@ -359,71 +378,67 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                             key={q.quote_id}
                             className={`p-5 rounded-2xl border transition-all ${
                               isAccepted
-                                ? 'bg-navy-900 border-emerald-500 shadow-xl shadow-emerald-500/10'
+                                ? 'bg-emerald-50/40 border-emerald-400 shadow-sm'
                                 : isRejected
-                                ? 'bg-navy-950/60 border-red-500/30 opacity-70'
-                                : 'bg-navy-900/80 border-navy-800 hover:border-gold-500/40'
+                                ? 'bg-slate-50 border-red-200 opacity-70'
+                                : 'bg-white border-slate-200 hover:border-blue-300 shadow-sm'
                             }`}
                           >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-navy-800 pb-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                               <div>
-                                <span className="text-[11px] font-mono text-gold-400 font-bold block">
+                                <span className="text-[11px] font-mono text-blue-700 font-bold block">
                                   QUOTE #QUO-{q.quote_id}
                                 </span>
-                                <h4 className="font-luxury font-bold text-lg text-white">
+                                <h4 className="font-luxury font-bold text-xl text-slate-900">
                                   {q.aircraft_model} ({q.aircraft_category})
                                 </h4>
-                                <span className="text-xs text-slate-400 font-mono">Tail: {q.tail_number}</span>
+                                <span className="text-xs text-slate-500 font-mono">Tail: {q.tail_number}</span>
                               </div>
 
                               <div className="text-right">
-                                <span className="text-[10px] uppercase text-slate-400 tracking-wider block">All-Inclusive Total</span>
-                                <span className="font-luxury font-bold text-2xl gold-gradient-text">
+                                <span className="text-[10px] uppercase text-slate-500 font-semibold tracking-wider block">All-Inclusive Total</span>
+                                <span className="font-luxury font-bold text-2xl text-slate-900">
                                   {formatMoney(q.total_price, currency)}
                                 </span>
                               </div>
                             </div>
 
-                            {/* Quote Metrics */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-3 border-b border-navy-800 text-xs">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-3 border-b border-slate-100 text-xs">
                               <div>
-                                <span className="text-[10px] text-slate-400 uppercase">Haversine Distance</span>
-                                <span className="font-bold text-slate-200 block">{q.distance_nm.toLocaleString()} NM</span>
+                                <span className="text-[10px] text-slate-500 uppercase font-semibold">Haversine Distance</span>
+                                <span className="font-bold text-slate-900 font-mono block">{q.distance_nm.toLocaleString()} NM</span>
                               </div>
                               <div>
-                                <span className="text-[10px] text-slate-400 uppercase">Flight Time</span>
-                                <span className="font-bold text-gold-400 block">{q.flight_time_hours} Hours</span>
+                                <span className="text-[10px] text-slate-500 uppercase font-semibold">Flight Time</span>
+                                <span className="font-bold text-blue-700 font-mono block">{q.flight_time_hours} Hours</span>
                               </div>
                               <div>
-                                <span className="text-[10px] text-slate-400 uppercase">Base Charter</span>
-                                <span className="font-bold text-slate-200 block">{formatMoney(q.base_price, currency)}</span>
+                                <span className="text-[10px] text-slate-500 uppercase font-semibold">Base Charter</span>
+                                <span className="font-bold text-slate-900 block">{formatMoney(q.base_price, currency)}</span>
                               </div>
                               <div>
-                                <span className="text-[10px] text-slate-400 uppercase">Broker Commission</span>
-                                <span className="font-bold text-slate-200 block">{formatMoney(q.commission_amount, currency)}</span>
+                                <span className="text-[10px] text-slate-500 uppercase font-semibold">Broker Commission</span>
+                                <span className="font-bold text-gold-600 block">{formatMoney(q.commission_amount, currency)}</span>
                               </div>
                             </div>
 
-                            {/* Actions: Accept, Reject & Download PDF */}
-                            <div className="pt-3 flex flex-wrap items-center justify-between gap-3">
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => api.downloadQuotePdf(q.quote_id)}
-                                  className="px-3.5 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-750 text-slate-200 border border-gold-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
-                                >
-                                  <Download className="w-3.5 h-3.5 text-gold-400" />
-                                  Download PDF Quote
-                                </button>
-                              </div>
+                            <div className="pt-3.5 flex flex-wrap items-center justify-between gap-3">
+                              <button
+                                type="button"
+                                onClick={() => api.downloadQuotePdf(q.quote_id)}
+                                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                              >
+                                <Download className="w-3.5 h-3.5 text-blue-600" />
+                                Download PDF Quote
+                              </button>
 
                               <div className="flex items-center gap-2">
                                 {isAccepted ? (
-                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-lg border border-emerald-500/30">
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
                                     <CheckCircle className="w-4 h-4" /> Quote Accepted &amp; Confirmed
                                   </span>
                                 ) : isRejected ? (
-                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-400 bg-red-500/10 px-3 py-1.5 rounded-lg border border-red-500/30">
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700 bg-red-50 px-3 py-1.5 rounded-xl border border-red-200">
                                     <XCircle className="w-4 h-4" /> Quote Declined
                                   </span>
                                 ) : (
@@ -432,7 +447,7 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                                       type="button"
                                       disabled={actionLoading}
                                       onClick={() => handleRejectQuote(q.quote_id)}
-                                      className="px-3 py-2 rounded-lg bg-navy-800 hover:bg-red-500/20 text-slate-300 hover:text-red-300 border border-navy-700 text-xs font-semibold transition"
+                                      className="px-3 py-2 rounded-xl bg-white hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-300 text-xs font-semibold transition"
                                     >
                                       Decline
                                     </button>
@@ -440,7 +455,7 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                                       type="button"
                                       disabled={actionLoading}
                                       onClick={() => handleAcceptQuote(q.quote_id)}
-                                      className="px-4 py-2 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all shadow-md"
+                                      className="px-4 py-2 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider"
                                     >
                                       Accept Quote &amp; Confirm Booking
                                     </button>
@@ -448,21 +463,17 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
                                 )}
                               </div>
                             </div>
-
                           </div>
                         );
                       })}
                     </div>
                   )}
                 </div>
-
               </div>
             ) : null}
           </div>
-
         </div>
       )}
-
     </div>
   );
 }

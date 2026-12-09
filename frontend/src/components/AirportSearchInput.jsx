@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Search, MapPin, PlaneTakeoff, PlaneLanding, X } from 'lucide-react';
+import React, { useState, useEffect, useRef, useId } from 'react';
+import { Search, PlaneTakeoff, PlaneLanding, X } from 'lucide-react';
 import { api } from '../api';
 
 export default function AirportSearchInput({
@@ -15,6 +15,7 @@ export default function AirportSearchInput({
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const containerRef = useRef(null);
+  const inputId = useId();
 
   useEffect(() => {
     if (value) {
@@ -68,17 +69,19 @@ export default function AirportSearchInput({
 
   return (
     <div className="relative w-full" ref={containerRef}>
-      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5">
+      <label htmlFor={inputId} className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center gap-1.5">
         {isOrigin ? (
-          <PlaneTakeoff className="w-3.5 h-3.5 text-gold-400" />
+          <PlaneTakeoff className="w-3.5 h-3.5 text-blue-600" />
         ) : (
-          <PlaneLanding className="w-3.5 h-3.5 text-emerald-400" />
+          <PlaneLanding className="w-3.5 h-3.5 text-emerald-600" />
         )}
         {label}
       </label>
 
       <div className="relative flex items-center">
         <input
+          id={inputId}
+          name={inputId}
           type="text"
           value={query}
           disabled={disabled}
@@ -88,30 +91,30 @@ export default function AirportSearchInput({
             else setIsOpen(true);
           }}
           placeholder={placeholder}
-          className="w-full bg-navy-950/80 border border-navy-700 focus:border-gold-500 rounded-lg py-2.5 pl-3.5 pr-8 text-sm text-slate-100 placeholder-slate-500 focus:outline-none transition-all shadow-inner"
+          className="w-full bg-white border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 rounded-xl py-2.5 pl-3.5 pr-8 text-sm text-slate-900 placeholder-slate-400 focus:outline-none transition-all shadow-sm"
         />
         {query ? (
           <button
             type="button"
             onClick={clearSelection}
-            className="absolute right-2.5 text-slate-400 hover:text-slate-200 transition"
+            className="absolute right-2.5 text-slate-400 hover:text-slate-700 transition"
           >
             <X className="w-4 h-4" />
           </button>
         ) : (
-          <Search className="absolute right-2.5 w-4 h-4 text-slate-500 pointer-events-none" />
+          <Search className="absolute right-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
         )}
       </div>
 
       {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-1.5 bg-navy-950 border border-gold-500/30 rounded-xl shadow-2xl max-h-64 overflow-y-auto z-50 divide-y divide-navy-800">
+        <div className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-64 overflow-y-auto z-50 divide-y divide-slate-100">
           {loading && (
-            <div className="p-3 text-xs text-slate-400 text-center animate-pulse">
+            <div className="p-3 text-xs text-slate-500 text-center animate-pulse">
               Searching global aviation hubs...
             </div>
           )}
           {!loading && results.length === 0 && (
-            <div className="p-3 text-xs text-slate-400 text-center">
+            <div className="p-3 text-xs text-slate-500 text-center">
               No airports found matching "{query}"
             </div>
           )}
@@ -120,23 +123,23 @@ export default function AirportSearchInput({
               key={airport.airport_id}
               type="button"
               onClick={() => handleSelect(airport)}
-              className="w-full text-left p-3 hover:bg-navy-850 transition flex items-center justify-between group"
+              className="w-full text-left p-3 hover:bg-blue-50/60 transition flex items-center justify-between group"
             >
               <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-md bg-navy-900 border border-gold-500/20 flex items-center justify-center text-gold-400 font-mono text-xs font-bold group-hover:border-gold-500 transition">
+                <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-blue-700 font-mono text-xs font-bold group-hover:border-blue-400 group-hover:bg-white transition">
                   {airport.iata_code || airport.icao_code.slice(1)}
                 </div>
                 <div>
-                  <div className="text-sm font-semibold text-slate-200 group-hover:text-gold-300 transition">
+                  <div className="text-sm font-semibold text-slate-900 group-hover:text-blue-700 transition">
                     {airport.city}, {airport.country}
                   </div>
-                  <div className="text-xs text-slate-400 truncate max-w-[220px]">
+                  <div className="text-xs text-slate-500 truncate max-w-[220px]">
                     {airport.name} ({airport.icao_code})
                   </div>
                 </div>
               </div>
               {airport.is_major_fbo === 1 && (
-                <span className="text-[10px] font-semibold text-gold-500 bg-gold-500/10 px-2 py-0.5 rounded-full border border-gold-500/20">
+                <span className="text-[10px] font-bold text-gold-700 bg-gold-50 px-2 py-0.5 rounded-full border border-gold-300/60">
                   FBO HUB
                 </span>
               )}

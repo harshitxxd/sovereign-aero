@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Depends, Query, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from database import get_db, init_db
@@ -20,11 +21,13 @@ from pricing import (
     estimate_flight_time_hours,
     calculate_quote_pricing,
     find_fuel_stops,
+    is_route_feasible,
     estimate_co2_metrics
 )
 from auth import (
     hash_password,
     verify_password,
+    needs_password_rehash,
     create_access_token,
     decode_access_token
 )
@@ -82,7 +85,10 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         content_length = request.headers.get("content-length")
         if content_length and int(content_length) > self.MAX_SIZE:
-            raise HTTPException(413, "Request too large (max 1 MB)")
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Request too large (max 1 MB)"},
+            )
         return await call_next(request)
 
 
@@ -120,15 +126,39 @@ otp_request_attempts = {}
 failed_login_attempts = {}
 
 
+def set_auth_cookie(response: Optional[Response], token: str) -> None:
+    if response is None:
+        return
+    secure_cookie = os.getenv("SOVEREIGN_COOKIE_SECURE", "false").lower() == "true"
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        secure=secure_cookie,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 7,
+        path="/",
+    )
+
+
 def client_ip(request: Optional[Request]) -> str:
     if request is None:
         return "local-test"
-    forwarded = request.headers.get("x-forwarded-for")
-    return forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+    client_host = request.client.host if request.client else "unknown"
+    trusted_proxy = os.getenv("TRUSTED_PROXY_IP")
+    if trusted_proxy and client_host == trusted_proxy:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return client_host
 
 
 def is_rate_limited(bucket: dict, key: str, limit: int, window_seconds: int) -> bool:
     now = time.time()
+    if len(bucket) > 1000:
+        stale_keys = [k for k, ts in bucket.items() if not any(t > now - window_seconds for t in ts)]
+        for k in stale_keys:
+            bucket.pop(k, None)
     timestamps = [timestamp for timestamp in bucket.get(key, []) if timestamp > now - window_seconds]
     if len(timestamps) >= limit:
         bucket[key] = timestamps
@@ -201,10 +231,13 @@ app.add_middleware(
 
 security = HTTPBearer(auto_error=False)
 
-def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
-    if not credentials:
+def get_current_user(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+):
+    token = credentials.credentials if credentials else request.cookies.get("access_token")
+    if not token:
         return None
-    token = credentials.credentials
     payload = decode_access_token(token)
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired authentication token")
@@ -215,8 +248,10 @@ def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depen
     if not user:
         raise HTTPException(status_code=401, detail="User account not found")
     user_data = dict(user)
-    if user_data["status"] in ("suspended", "pending"):
-        raise HTTPException(status_code=403, detail="This account is not authorized to access the system")
+    if user_data["status"] == "pending":
+        raise HTTPException(status_code=403, detail="Your account is pending broker verification.")
+    if user_data["status"] == "suspended":
+        raise HTTPException(status_code=403, detail="Your account has been suspended.")
     return user_data
 
 def require_roles(user: Optional[dict], *roles: str):
@@ -248,8 +283,8 @@ class QuoteCalculationRequest(BaseModel):
     origin_airport_id: int
     destination_airport_id: int
     aircraft_id: Optional[int] = None
-    passenger_count: int = 4
-    commission_rate: float = 0.12
+    passenger_count: int = Field(default=4, gt=0, le=500)
+    commission_rate: float = Field(default=0.08, gt=0, le=1)
     round_trip: bool = False
 
 class CharterRequestCreate(BaseModel):
@@ -257,14 +292,14 @@ class CharterRequestCreate(BaseModel):
     destination_airport_id: int
     departure_at: str
     return_at: Optional[str] = None
-    passenger_count: int = 4
+    passenger_count: int = Field(default=4, gt=0, le=500)
     preferred_category: Optional[str] = None
     notes: Optional[str] = None
 
 class QuoteCreate(BaseModel):
     request_id: int
     aircraft_id: int
-    commission_rate: float = 0.12
+    commission_rate: float = Field(default=0.08, gt=0, le=1)
     status: str = "approved"
     round_trip: bool = False
 
@@ -273,34 +308,45 @@ class EmptyLegCreate(BaseModel):
     origin_airport_id: int
     destination_airport_id: int
     departure_window: str
-    available_seats: int
-    regular_price: float
-    discount_price: float
+    available_seats: int = Field(gt=0, le=500)
+    regular_price: float = Field(gt=0)
+    discount_price: float = Field(gt=0)
     notes: Optional[str] = None
+
+def validate_image_url(url: Optional[str]) -> Optional[str]:
+    if url is None:
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("/aircraft/") or cleaned.startswith("https://"):
+        return cleaned
+    raise HTTPException(status_code=400, detail="image_url must use https:// or a local /aircraft/ path")
+
 
 class AircraftCreate(BaseModel):
     tail_number: str
     model: str
     category: str
-    seats: int
-    range_nm: int
-    speed_knots: int
-    hourly_rate: float
+    seats: int = Field(gt=0, le=500)
+    range_nm: int = Field(gt=0, le=20000)
+    speed_knots: int = Field(gt=0, le=2000)
+    hourly_rate: float = Field(gt=0, le=250000)
     home_base_airport_id: Optional[int] = None
-    baggage_capacity_cuft: int = 80
+    baggage_capacity_cuft: int = Field(default=80, ge=0, le=5000)
     amenities: Optional[str] = "High-speed Wi-Fi, Lavatory, Executive Club Seating"
     image_url: Optional[str] = None
 
 class AircraftUpdate(BaseModel):
-    hourly_rate: Optional[float] = None
+    hourly_rate: Optional[float] = Field(default=None, gt=0, le=250000)
     availability_status: Optional[str] = None
-    seats: Optional[int] = None
+    seats: Optional[int] = Field(default=None, gt=0, le=500)
     amenities: Optional[str] = None
 
 # ----------------- AUTH ENDPOINTS -----------------
 
 @app.post("/api/auth/login")
-def login(req: LoginRequest, request: Request = None):
+def login(req: LoginRequest, request: Request = None, response: Response = None):
     ip = client_ip(request)
     if is_rate_limited(login_attempts, ip, 10, 15 * 60):
         raise HTTPException(status_code=429, detail="Too many login attempts. Please try again later.")
@@ -317,8 +363,16 @@ def login(req: LoginRequest, request: Request = None):
     if not user or not verify_password(req.password, user["password_hash"]):
         record_failed_login(email)
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    if user["status"] in ("suspended", "pending"):
-        raise HTTPException(status_code=403, detail="This account is not authorized to access the system")
+    if user["status"] == "pending":
+        raise HTTPException(status_code=403, detail="Your account is pending broker verification.")
+    if user["status"] == "suspended":
+        raise HTTPException(status_code=403, detail="Your account has been suspended.")
+
+    if needs_password_rehash(user["password_hash"]):
+        conn = get_db()
+        conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(req.password), user["user_id"]))
+        conn.commit()
+        conn.close()
 
     clear_failed_logins(email)
 
@@ -328,9 +382,9 @@ def login(req: LoginRequest, request: Request = None):
         "role": user["role"],
         "full_name": user["full_name"]
     })
+    set_auth_cookie(response, token)
 
     return {
-        "access_token": token,
         "token_type": "bearer",
         "user": {
             "user_id": user["user_id"],
@@ -389,9 +443,9 @@ def send_registration_otp(req: SendOtpRequest, request: Request = None):
 
 
 @app.post("/api/auth/register")
-def register(req: RegisterRequest):
-    if req.role not in ('client', 'operator', 'broker'):
-        raise HTTPException(status_code=400, detail="Role must be client, operator, or broker")
+def register(req: RegisterRequest, response: Response = None):
+    if req.role not in ('client', 'operator'):
+        raise HTTPException(status_code=403, detail="Public registration is limited to client or operator accounts")
 
     errors = validate_password(req.password)
     if errors:
@@ -454,16 +508,31 @@ def register(req: RegisterRequest):
     conn.commit()
     conn.close()
 
+    if initial_status != "active":
+        return {
+            "token_type": None,
+            "pending_verification": True,
+            "message": "Operator account created and pending broker verification.",
+            "user": {
+                "user_id": user_id,
+                "full_name": req.full_name,
+                "email": email,
+                "role": req.role,
+                "company_name": req.company_name
+            }
+        }
+
     token = create_access_token({
         "user_id": user_id,
         "email": email,
         "role": req.role,
         "full_name": req.full_name
     })
+    set_auth_cookie(response, token)
 
     return {
-        "access_token": token,
         "token_type": "bearer",
+        "pending_verification": False,
         "user": {
             "user_id": user_id,
             "full_name": req.full_name,
@@ -472,6 +541,11 @@ def register(req: RegisterRequest):
             "company_name": req.company_name
         }
     }
+
+@app.post("/api/auth/logout")
+def logout(response: Response):
+    response.delete_cookie(key="access_token", path="/")
+    return {"message": "Logged out"}
 
 @app.get("/api/auth/me")
 def get_me(user: Optional[dict] = Depends(get_current_user)):
@@ -582,6 +656,7 @@ def get_aircraft(aircraft_id: int):
 @app.post("/api/aircraft")
 def create_aircraft(req: AircraftCreate, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "operator")
+    safe_image_url = validate_image_url(req.image_url)
     conn = get_db()
     operator_id = user["user_id"]
     cursor = conn.cursor()
@@ -593,7 +668,7 @@ def create_aircraft(req: AircraftCreate, user: Optional[dict] = Depends(get_curr
     """, (
         operator_id, req.tail_number, req.model, req.category, req.seats, req.range_nm,
         req.speed_knots, req.hourly_rate, req.home_base_airport_id, req.baggage_capacity_cuft,
-        req.amenities, req.image_url
+        req.amenities, safe_image_url
     ))
     new_id = cursor.lastrowid
     conn.commit()
@@ -608,6 +683,9 @@ def update_aircraft(aircraft_id: int, req: AircraftUpdate, user: Optional[dict] 
     if not existing:
         conn.close()
         raise HTTPException(status_code=404, detail="Aircraft not found")
+    if user["role"] == "operator" and existing["operator_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only modify your own aircraft")
 
     if req.availability_status and req.availability_status not in ("available", "maintenance", "chartered"):
         conn.close()
@@ -631,6 +709,13 @@ def update_aircraft(aircraft_id: int, req: AircraftUpdate, user: Optional[dict] 
 def delete_aircraft(aircraft_id: int, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "operator", "broker")
     conn = get_db()
+    existing = conn.execute("SELECT operator_id FROM aircraft WHERE aircraft_id = ?", (aircraft_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Aircraft not found")
+    if user["role"] == "operator" and existing["operator_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only delete your own aircraft")
     try:
         cur = conn.execute("DELETE FROM aircraft WHERE aircraft_id = ?", (aircraft_id,))
         conn.commit()
@@ -681,6 +766,10 @@ def calculate_quote(req: QuoteCalculationRequest):
     for ac in aircraft_rows:
         ac_dict = dict(ac)
         fuel_stops = find_fuel_stops(origin_dict, dest_dict, ac_dict["range_nm"], all_airports)
+        if not is_route_feasible(distance_nm, ac_dict["range_nm"], fuel_stops):
+            if req.aircraft_id:
+                raise HTTPException(status_code=400, detail=f"{ac_dict['model']} cannot reach this route even with refueling stops.")
+            continue
         
         # Total distance across all legs if fuel stops are required
         total_distance_nm = distance_nm
@@ -700,13 +789,15 @@ def calculate_quote(req: QuoteCalculationRequest):
             takeoff_landing_buffer_hours=0.5 + (0.75 * len(fuel_stops))
         )
 
+        gst_rate = 0.18 if (origin_dict.get("country") == "India" and dest_dict.get("country") == "India") else 0.0
         pricing = calculate_quote_pricing(
             distance_nm=total_distance_nm,
             flight_time_hours=flight_time_h,
             hourly_rate=ac_dict["hourly_rate"],
             commission_rate=req.commission_rate,
             num_fuel_stops=len(fuel_stops),
-            round_trip=req.round_trip
+            round_trip=req.round_trip,
+            gst_rate=gst_rate,
         )
         co2_metrics = estimate_co2_metrics(pricing["flight_time_hours"], ac_dict["category"])
 
@@ -739,6 +830,7 @@ def calculate_quote(req: QuoteCalculationRequest):
 
 @app.get("/api/charter-requests")
 def list_charter_requests(user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client", "broker")
     conn = get_db()
     query = """
     SELECT r.*,
@@ -766,7 +858,7 @@ def list_charter_requests(user: Optional[dict] = Depends(get_current_user)):
 
 @app.get("/api/charter-requests/{request_id}")
 def get_charter_request(request_id: int, user: Optional[dict] = Depends(get_current_user)):
-    require_roles(user, "client", "broker", "operator")
+    require_roles(user, "client", "broker")
     conn = get_db()
     row = conn.execute("""
     SELECT r.*,
@@ -808,6 +900,8 @@ def get_charter_request(request_id: int, user: Optional[dict] = Depends(get_curr
 @app.post("/api/charter-requests")
 def create_charter_request(req: CharterRequestCreate, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "client")
+    if req.return_at and req.return_at.strip() <= req.departure_at.strip():
+        raise HTTPException(status_code=400, detail="Return date must be after departure date")
     conn = get_db()
     client_id = user["user_id"]
     cursor = conn.cursor()
@@ -825,6 +919,90 @@ def create_charter_request(req: CharterRequestCreate, user: Optional[dict] = Dep
     conn.close()
     return {"message": "Charter request submitted successfully", "request_id": new_request_id}
 
+class InstantBookRequest(BaseModel):
+    origin_airport_id: int
+    destination_airport_id: int
+    aircraft_id: int
+    departure_at: str
+    return_at: Optional[str] = None
+    passenger_count: int = Field(default=4, gt=0, le=500)
+    preferred_category: Optional[str] = None
+    notes: Optional[str] = None
+    round_trip: bool = False
+
+
+@app.post("/api/charter-requests/instant-book")
+def instant_book_charter(req: InstantBookRequest, user: Optional[dict] = Depends(get_current_user)):
+    require_roles(user, "client")
+    if req.origin_airport_id == req.destination_airport_id:
+        raise HTTPException(status_code=400, detail="Origin and destination cannot be identical")
+    if req.return_at and req.return_at.strip() <= req.departure_at.strip():
+        raise HTTPException(status_code=400, detail="Return date must be after departure date")
+
+    conn = get_db()
+    origin = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (req.origin_airport_id,)).fetchone()
+    dest = conn.execute("SELECT * FROM airports WHERE airport_id = ?", (req.destination_airport_id,)).fetchone()
+    ac_row = conn.execute("SELECT * FROM aircraft WHERE aircraft_id = ?", (req.aircraft_id,)).fetchone()
+    if not origin or not dest or not ac_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Airport or Aircraft not found")
+
+    all_airports = [dict(r) for r in conn.execute("SELECT * FROM airports").fetchall()]
+    dist = haversine_distance_nm(origin["latitude"], origin["longitude"], dest["latitude"], dest["longitude"])
+    fuel_stops = find_fuel_stops(dict(origin), dict(dest), ac_row["range_nm"], all_airports)
+    if not is_route_feasible(dist, ac_row["range_nm"], fuel_stops):
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"{ac_row['model']} cannot reach this route even with refueling stops.")
+    total_dist = dist
+    if fuel_stops:
+        waypoints = [dict(origin)] + fuel_stops + [dict(dest)]
+        total_dist = round(sum(
+            haversine_distance_nm(
+                waypoints[i]["latitude"], waypoints[i]["longitude"],
+                waypoints[i + 1]["latitude"], waypoints[i + 1]["longitude"]
+            )
+            for i in range(len(waypoints) - 1)
+        ), 1)
+
+    is_round_trip = req.round_trip or bool(req.return_at)
+    flight_time_h = estimate_flight_time_hours(total_dist, ac_row["speed_knots"], 0.5 + (0.75 * len(fuel_stops)))
+    commission_rate = 0.08
+    gst_rate = 0.18 if (origin["country"] == "India" and dest["country"] == "India") else 0.0
+    pricing = calculate_quote_pricing(total_dist, flight_time_h, ac_row["hourly_rate"], commission_rate, len(fuel_stops), is_round_trip, gst_rate=gst_rate)
+
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO charter_requests (
+        client_id, origin_airport_id, destination_airport_id, departure_at,
+        return_at, passenger_count, preferred_category, status, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'quoted', ?)
+    """, (
+        user["user_id"], req.origin_airport_id, req.destination_airport_id, req.departure_at,
+        req.return_at, req.passenger_count, req.preferred_category or ac_row["category"], req.notes
+    ))
+    new_request_id = cursor.lastrowid
+    cursor.execute("""
+    INSERT INTO quotes (
+        request_id, aircraft_id, broker_id, distance_nm, flight_time_hours,
+        base_price, commission_amount, commission_rate, total_price,
+        fuel_stops, status, approved_at
+    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'approved', CURRENT_TIMESTAMP)
+    """, (
+        new_request_id, req.aircraft_id, total_dist, pricing["flight_time_hours"],
+        pricing["base_price"], pricing["commission_amount"], commission_rate,
+        pricing["total_price"], json.dumps(fuel_stops)
+    ))
+    new_quote_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {
+        "message": "Charter mission request and instant quote created",
+        "request_id": new_request_id,
+        "quote_id": new_quote_id,
+        "total_price": pricing["total_price"],
+    }
+
+
 @app.put("/api/charter-requests/{request_id}/status")
 def update_charter_request_status(request_id: int, status_update: dict, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "broker")
@@ -833,9 +1011,11 @@ def update_charter_request_status(request_id: int, status_update: dict, user: Op
         raise HTTPException(status_code=400, detail="Invalid status transition")
     
     conn = get_db()
-    conn.execute("UPDATE charter_requests SET status = ? WHERE request_id = ?", (new_status, request_id))
+    cur = conn.execute("UPDATE charter_requests SET status = ? WHERE request_id = ?", (new_status, request_id))
     conn.commit()
     conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Charter request not found")
     return {"message": f"Request status updated to {new_status}", "request_id": request_id, "status": new_status}
 
 @app.put("/api/charter-requests/{request_id}/cancel")
@@ -849,6 +1029,9 @@ def cancel_charter_request(request_id: int, user: Optional[dict] = Depends(get_c
     if user["role"] == "client" and row["client_id"] != user["user_id"]:
         conn.close()
         raise HTTPException(status_code=403, detail="You can only cancel your own charter requests")
+    if row["status"] in ("confirmed", "completed", "cancelled"):
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Cannot cancel a {row['status']} charter request")
     conn.execute("UPDATE charter_requests SET status = 'cancelled' WHERE request_id = ?", (request_id,))
     conn.commit()
     conn.close()
@@ -858,7 +1041,7 @@ def cancel_charter_request(request_id: int, user: Optional[dict] = Depends(get_c
 
 @app.get("/api/quotes")
 def list_quotes(user: Optional[dict] = Depends(get_current_user)):
-    require_roles(user, "broker", "operator")
+    require_roles(user, "broker")
     conn = get_db()
     quotes = conn.execute("""
     SELECT q.*,
@@ -909,8 +1092,9 @@ def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_
 
     is_round_trip = quote.round_trip or bool(req_row["return_at"])
     flight_time_h = estimate_flight_time_hours(total_dist, ac_row["speed_knots"], 0.5 + (0.75 * len(fuel_stops)))
-    commission_rate = quote.commission_rate if user["role"] == "broker" else 0.12
-    pricing = calculate_quote_pricing(total_dist, flight_time_h, ac_row["hourly_rate"], commission_rate, len(fuel_stops), is_round_trip)
+    commission_rate = quote.commission_rate if user["role"] == "broker" else 0.08
+    gst_rate = 0.18 if (origin["country"] == "India" and dest["country"] == "India") else 0.0
+    pricing = calculate_quote_pricing(total_dist, flight_time_h, ac_row["hourly_rate"], commission_rate, len(fuel_stops), is_round_trip, gst_rate=gst_rate)
 
     broker_id = user["user_id"] if user["role"] == "broker" else 3
     cursor = conn.cursor()
@@ -980,10 +1164,18 @@ def accept_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)
 def reject_quote(quote_id: int, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "client", "broker")
     conn = get_db()
-    quote_row = conn.execute("SELECT * FROM quotes WHERE quote_id = ?", (quote_id,)).fetchone()
+    quote_row = conn.execute("""
+        SELECT q.*, r.client_id
+        FROM quotes q
+        JOIN charter_requests r ON r.request_id = q.request_id
+        WHERE q.quote_id = ?
+    """, (quote_id,)).fetchone()
     if not quote_row:
         conn.close()
         raise HTTPException(status_code=404, detail="Quote not found")
+    if user["role"] == "client" and quote_row["client_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only reject quotes for your own charter requests")
     conn.execute("UPDATE quotes SET status = 'rejected' WHERE quote_id = ?", (quote_id,))
     conn.commit()
     conn.close()
@@ -1124,7 +1316,19 @@ def list_empty_legs(
 @app.post("/api/empty-legs")
 def create_empty_leg(deal: EmptyLegCreate, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "operator")
+    if deal.discount_price >= deal.regular_price:
+        raise HTTPException(status_code=400, detail="Discount price must be lower than regular price")
     conn = get_db()
+    aircraft = conn.execute(
+        "SELECT operator_id FROM aircraft WHERE aircraft_id = ?",
+        (deal.aircraft_id,),
+    ).fetchone()
+    if not aircraft:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Aircraft not found")
+    if aircraft["operator_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only publish deals for your own aircraft")
     operator_id = user["user_id"]
     cursor = conn.cursor()
     cursor.execute("""
@@ -1145,18 +1349,17 @@ def create_empty_leg(deal: EmptyLegCreate, user: Optional[dict] = Depends(get_cu
 def book_empty_leg(deal_id: int, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "client")
     conn = get_db()
-    deal = conn.execute(
-        "SELECT status FROM empty_legs WHERE empty_leg_id = ?",
+    cur = conn.execute(
+        "UPDATE empty_legs SET status = 'booked' WHERE empty_leg_id = ? AND status = 'available'",
         (deal_id,)
-    ).fetchone()
-    if not deal:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Empty-leg deal not found")
-    if deal["status"] != "available":
-        conn.close()
-        raise HTTPException(status_code=409, detail="This empty-leg deal is no longer available")
-    conn.execute("UPDATE empty_legs SET status = 'booked' WHERE empty_leg_id = ?", (deal_id,))
+    )
     conn.commit()
+    if cur.rowcount == 0:
+        existing = conn.execute("SELECT status FROM empty_legs WHERE empty_leg_id = ?", (deal_id,)).fetchone()
+        conn.close()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Empty-leg deal not found")
+        raise HTTPException(status_code=409, detail="This empty-leg deal is no longer available")
     conn.close()
     return {"message": "Empty-leg flight successfully reserved!", "empty_leg_id": deal_id}
 
@@ -1164,6 +1367,16 @@ def book_empty_leg(deal_id: int, user: Optional[dict] = Depends(get_current_user
 def delete_empty_leg(deal_id: int, user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "operator", "broker")
     conn = get_db()
+    existing = conn.execute(
+        "SELECT operator_id FROM empty_legs WHERE empty_leg_id = ?",
+        (deal_id,),
+    ).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Empty leg deal not found")
+    if user["role"] == "operator" and existing["operator_id"] != user["user_id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only delete your own empty-leg deals")
     cur = conn.execute("DELETE FROM empty_legs WHERE empty_leg_id = ?", (deal_id,))
     conn.commit()
     conn.close()
@@ -1200,6 +1413,18 @@ def update_user_status(user_id: int, payload: dict, user: Optional[dict] = Depen
     return {"message": f"User status updated to {new_status}", "user_id": user_id, "status": new_status}
 
 # ----------------- ANALYTICS & DASHBOARD STATS -----------------
+
+@app.get("/api/public-stats")
+def get_public_stats():
+    conn = get_db()
+    total_aircraft = conn.execute("SELECT COUNT(*) FROM aircraft").fetchone()[0]
+    active_empty_legs = conn.execute("SELECT COUNT(*) FROM empty_legs WHERE status = 'available'").fetchone()[0]
+    conn.close()
+    return {
+        "total_aircraft": total_aircraft,
+        "active_empty_legs": active_empty_legs,
+    }
+
 
 @app.get("/api/stats")
 def get_dashboard_stats(user: Optional[dict] = Depends(get_current_user)):

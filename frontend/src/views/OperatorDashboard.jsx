@@ -14,17 +14,13 @@ export default function OperatorDashboard({ currency = "USD" }) {
   const [fleet, setFleet] = useState([]);
   const [emptyLegs, setEmptyLegs] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  // Inline edits state: { [aircraft_id]: hourly_rate }
   const [rateEdits, setRateEdits] = useState({});
 
-  // Modal / Form States
   const [showAddAircraft, setShowAddAircraft] = useState(false);
   const [showPostEmptyLeg, setShowPostEmptyLeg] = useState(false);
   const [actionSuccess, setActionSuccess] = useState(null);
   const [actionError, setActionError] = useState(null);
 
-  // New Aircraft Form
   const [newAircraft, setNewAircraft] = useState({
     tail_number: 'N789EX',
     model: 'Hawker 900XP',
@@ -34,10 +30,9 @@ export default function OperatorDashboard({ currency = "USD" }) {
     speed_knots: 448,
     hourly_rate: 5400,
     amenities: 'Stand-up cabin, High-Speed Wi-Fi, Full Private Lavatory, Collins Pro Line 21',
-    image_url: 'https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=800&q=80'
+    image_url: ''
   });
 
-  // Empty Leg Form
   const [elAircraftId, setElAircraftId] = useState('');
   const [elOrigin, setElOrigin] = useState(null);
   const [elDest, setElDest] = useState(null);
@@ -153,17 +148,16 @@ export default function OperatorDashboard({ currency = "USD" }) {
 
   return (
     <div className="space-y-8 pb-16">
-      
       {/* Header */}
-      <div className="border-b border-navy-800 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <span className="text-gold-400 font-mono text-xs uppercase tracking-widest font-semibold block mb-1">
+          <span className="text-blue-700 font-mono text-xs uppercase tracking-widest font-bold block mb-1">
             Part 135 Operator Terminal
           </span>
-          <h1 className="text-3xl font-luxury font-bold text-white tracking-wide">
+          <h1 className="text-4xl font-luxury font-bold text-slate-900">
             Fleet Operations &amp; Empty-Leg Yield Management
           </h1>
-          <p className="text-slate-300 text-sm mt-1">
+          <p className="text-slate-600 text-sm mt-1">
             Manage tail availability, update live base hourly rates, register aircraft, and monetize repositioning flight legs.
           </p>
         </div>
@@ -171,14 +165,14 @@ export default function OperatorDashboard({ currency = "USD" }) {
         <div className="flex items-center gap-3">
           <button
             onClick={() => setShowAddAircraft(true)}
-            className="px-4 py-2.5 rounded-lg bg-navy-800 hover:bg-navy-750 text-slate-100 border border-gold-500/30 font-bold text-xs uppercase tracking-wider transition flex items-center gap-2"
+            className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 font-bold text-xs uppercase tracking-wider transition flex items-center gap-2 shadow-sm"
           >
-            <Plus className="w-4 h-4 text-gold-400" /> Add Aircraft
+            <Plus className="w-4 h-4 text-blue-600" /> Add Aircraft
           </button>
 
           <button
             onClick={() => setShowPostEmptyLeg(true)}
-            className="px-4 py-2.5 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all flex items-center gap-2 shadow-lg shadow-gold-500/20"
+            className="px-4 py-2.5 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider flex items-center gap-2"
           >
             <Tag className="w-4 h-4" /> Post Empty Leg Deal
           </button>
@@ -186,59 +180,59 @@ export default function OperatorDashboard({ currency = "USD" }) {
       </div>
 
       {actionSuccess && (
-        <div className="glass-panel-glow border-emerald-500/60 p-4 rounded-xl text-emerald-300 text-xs flex items-center justify-between">
-          <span className="flex items-center gap-2">
-            <CheckCircle className="w-4 h-4 text-emerald-400" />
+        <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl text-emerald-800 text-xs flex items-center justify-between shadow-sm">
+          <span className="flex items-center gap-2 font-medium">
+            <CheckCircle className="w-4 h-4 text-emerald-600" />
             {actionSuccess}
           </span>
-          <button onClick={() => setActionSuccess(null)} className="text-slate-400 hover:text-white">✕</button>
+          <button onClick={() => setActionSuccess(null)} className="text-slate-500 hover:text-slate-900 font-bold">✕</button>
         </div>
       )}
 
       {actionError && (
-        <div className="bg-red-500/10 border border-red-500/40 p-4 rounded-xl text-red-300 text-xs flex items-center justify-between">
+        <div className="bg-red-50 border border-red-200 p-4 rounded-2xl text-red-700 text-xs flex items-center justify-between">
           <span>{actionError}</span>
-          <button onClick={() => setActionError(null)} className="text-red-400 hover:text-white">✕</button>
+          <button onClick={() => setActionError(null)} className="text-red-700 hover:text-red-900 font-bold">✕</button>
         </div>
       )}
 
-      {/* Fleet Overview Cards */}
+      {/* Overview KPIs */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-navy-950 border border-navy-800 p-5 rounded-2xl">
-          <span className="text-xs uppercase text-slate-400 block tracking-wider">Fleet Aircraft Count</span>
-          <span className="text-3xl font-luxury font-bold text-white mt-1 block">{fleet.length}</span>
-          <span className="text-[11px] text-emerald-400 mt-1 block">
+        <div className="terminal-card p-5 rounded-2xl">
+          <span className="text-xs uppercase text-slate-500 font-semibold block tracking-wider">Fleet Aircraft Count</span>
+          <span className="text-3xl font-luxury font-bold text-slate-900 mt-1 block">{fleet.length}</span>
+          <span className="text-[11px] text-emerald-700 font-medium mt-1 block">
             {fleet.filter((a) => a.availability_status === 'available').length} Available for Instant Charter
           </span>
         </div>
 
-        <div className="bg-navy-950 border border-navy-800 p-5 rounded-2xl">
-          <span className="text-xs uppercase text-slate-400 block tracking-wider">Active Empty-Leg Deals</span>
-          <span className="text-3xl font-luxury font-bold text-gold-400 mt-1 block">{emptyLegs.length}</span>
-          <span className="text-[11px] text-slate-400 mt-1 block">Listed on consumer marketplace</span>
+        <div className="terminal-card p-5 rounded-2xl">
+          <span className="text-xs uppercase text-slate-500 font-semibold block tracking-wider">Active Empty-Leg Deals</span>
+          <span className="text-3xl font-luxury font-bold text-blue-700 mt-1 block">{emptyLegs.length}</span>
+          <span className="text-[11px] text-slate-500 mt-1 block">Listed on consumer marketplace</span>
         </div>
 
-        <div className="bg-navy-950 border border-navy-800 p-5 rounded-2xl">
-          <span className="text-xs uppercase text-slate-400 block tracking-wider">Avg Base Hourly Rate</span>
-          <span className="text-3xl font-luxury font-bold text-slate-200 mt-1 block">
+        <div className="terminal-card p-5 rounded-2xl">
+          <span className="text-xs uppercase text-slate-500 font-semibold block tracking-wider">Avg Base Hourly Rate</span>
+          <span className="text-3xl font-luxury font-bold text-slate-900 mt-1 block">
             {fleet.length ? formatMoney(Math.round(fleet.reduce((acc, a) => acc + a.hourly_rate, 0) / fleet.length), currency) : formatMoney(0, currency)} / hr
           </span>
-          <span className="text-[11px] text-slate-400 mt-1 block">Direct operator revenue yield</span>
+          <span className="text-[11px] text-slate-500 mt-1 block">Direct operator revenue yield</span>
         </div>
       </div>
 
-      {/* Fleet Aircraft Table with Live Editing */}
-      <div className="bg-navy-950 border border-navy-800 rounded-2xl overflow-hidden shadow-xl">
-        <div className="p-5 border-b border-navy-800 flex items-center justify-between">
-          <h2 className="font-luxury font-bold text-lg text-white flex items-center gap-2">
-            <Plane className="w-5 h-5 text-gold-400" /> Managed Aircraft Fleet
+      {/* Fleet Table */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+        <div className="p-5 border-b border-slate-200 flex items-center justify-between">
+          <h2 className="font-luxury font-bold text-xl text-slate-900 flex items-center gap-2">
+            <Plane className="w-5 h-5 text-blue-600" /> Managed Aircraft Fleet
           </h2>
-          <span className="text-xs text-slate-400 font-mono">{fleet.length} Tails Active</span>
+          <span className="text-xs text-slate-500 font-mono">{fleet.length} Tails Active</span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-navy-900/60 text-slate-400 uppercase tracking-wider text-[10px]">
+            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
               <tr>
                 <th className="p-4">Tail</th>
                 <th className="p-4">Model &amp; Category</th>
@@ -249,22 +243,22 @@ export default function OperatorDashboard({ currency = "USD" }) {
                 <th className="p-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-navy-850">
+            <tbody className="divide-y divide-slate-100">
               {fleet.map((ac) => (
-                <tr key={ac.aircraft_id} className="hover:bg-navy-900/40 transition">
-                  <td className="p-4 font-mono font-bold text-gold-400">{ac.tail_number}</td>
+                <tr key={ac.aircraft_id} className="hover:bg-slate-50/80 transition">
+                  <td className="p-4 font-mono font-bold text-blue-700">{ac.tail_number}</td>
                   <td className="p-4">
-                    <div className="font-bold text-white">{ac.model}</div>
-                    <div className="text-[11px] text-slate-400">{ac.category}</div>
+                    <div className="font-bold text-slate-900">{ac.model}</div>
+                    <div className="text-[11px] text-slate-500">{ac.category}</div>
                   </td>
-                  <td className="p-4 text-slate-200 font-semibold">{ac.seats} Guests</td>
-                  <td className="p-4 text-slate-300">
-                    <div>{ac.range_nm.toLocaleString()} NM</div>
-                    <div className="text-[11px] text-slate-500">{ac.speed_knots} kts cruise</div>
+                  <td className="p-4 text-slate-700 font-semibold">{ac.seats} Guests</td>
+                  <td className="p-4 text-slate-700">
+                    <div className="font-mono font-medium">{ac.range_nm.toLocaleString()} NM</div>
+                    <div className="text-[11px] text-slate-500 font-mono">{ac.speed_knots} kts cruise</div>
                   </td>
                   <td className="p-4">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">$</span>
+                      <span className="text-slate-500 font-semibold">$</span>
                       <input
                         type="number"
                         step="100"
@@ -272,7 +266,7 @@ export default function OperatorDashboard({ currency = "USD" }) {
                         onChange={(e) =>
                           setRateEdits({ ...rateEdits, [ac.aircraft_id]: e.target.value })
                         }
-                        className="w-24 bg-navy-900 border border-navy-700 rounded-md px-2 py-1 text-white font-mono focus:border-gold-500 focus:outline-none"
+                        className="w-24 bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-900 font-mono focus:border-blue-600 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -284,7 +278,7 @@ export default function OperatorDashboard({ currency = "USD" }) {
                             `Updated ${ac.model} hourly rate to $${Number(rateEdits[ac.aircraft_id]).toLocaleString()}/hr.`
                           )
                         }
-                        className="p-1.5 rounded-md bg-gold-500/15 hover:bg-gold-500/30 text-gold-400 border border-gold-500/30 transition"
+                        className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition"
                       >
                         <Save className="w-3.5 h-3.5" />
                       </button>
@@ -302,22 +296,22 @@ export default function OperatorDashboard({ currency = "USD" }) {
                       }
                       className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase border focus:outline-none cursor-pointer ${
                         ac.availability_status === 'available'
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                           : ac.availability_status === 'maintenance'
-                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                          : 'bg-sky-500/10 text-sky-400 border-sky-500/30'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-blue-50 text-blue-700 border-blue-200'
                       }`}
                     >
-                      <option value="available" className="bg-navy-950 text-emerald-400">Available</option>
-                      <option value="maintenance" className="bg-navy-950 text-amber-400">Maintenance</option>
-                      <option value="chartered" className="bg-navy-950 text-sky-400">Chartered</option>
+                      <option value="available">Available</option>
+                      <option value="maintenance">Maintenance</option>
+                      <option value="chartered">Chartered</option>
                     </select>
                   </td>
                   <td className="p-4 text-right">
                     <button
                       type="button"
                       onClick={() => handleDeleteAircraft(ac.aircraft_id, ac.model)}
-                      className="p-1.5 rounded-md bg-navy-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-navy-800 transition"
+                      className="p-1.5 rounded-lg bg-white hover:bg-red-50 text-slate-400 hover:text-red-600 border border-slate-200 transition"
                       title="Remove Aircraft"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -330,18 +324,18 @@ export default function OperatorDashboard({ currency = "USD" }) {
         </div>
       </div>
 
-      {/* Active Empty Legs Management Table */}
-      <div className="bg-navy-950 border border-navy-800 rounded-2xl overflow-hidden shadow-xl">
-        <div className="p-5 border-b border-navy-800 flex items-center justify-between">
-          <h2 className="font-luxury font-bold text-lg text-white flex items-center gap-2">
-            <Tag className="w-5 h-5 text-emerald-400" /> Published Empty-Leg Postings
+      {/* Active Empty Legs Table */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+        <div className="p-5 border-b border-slate-200 flex items-center justify-between">
+          <h2 className="font-luxury font-bold text-xl text-slate-900 flex items-center gap-2">
+            <Tag className="w-5 h-5 text-emerald-600" /> Published Empty-Leg Postings
           </h2>
-          <span className="text-xs text-slate-400 font-mono">{emptyLegs.length} Live Deals</span>
+          <span className="text-xs text-slate-500 font-mono">{emptyLegs.length} Live Deals</span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-navy-900/60 text-slate-400 uppercase tracking-wider text-[10px]">
+            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
               <tr>
                 <th className="p-4">Deal</th>
                 <th className="p-4">Route</th>
@@ -351,21 +345,21 @@ export default function OperatorDashboard({ currency = "USD" }) {
                 <th className="p-4 text-right">Manage</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-navy-850">
+            <tbody className="divide-y divide-slate-100">
               {emptyLegs.map((deal) => (
-                <tr key={deal.empty_leg_id} className="hover:bg-navy-900/40 transition">
-                  <td className="p-4 font-mono font-bold text-emerald-400">#EL-{deal.empty_leg_id}</td>
-                  <td className="p-4 font-semibold text-white">
-                    {deal.origin_city} ({deal.origin_iata}) ➔ {deal.dest_city} ({deal.dest_iata})
+                <tr key={deal.empty_leg_id} className="hover:bg-slate-50/80 transition">
+                  <td className="p-4 font-mono font-bold text-emerald-700">#EL-{deal.empty_leg_id}</td>
+                  <td className="p-4 font-semibold text-slate-900">
+                    {deal.origin_city} ({deal.origin_iata}) → {deal.dest_city} ({deal.dest_iata})
                   </td>
-                  <td className="p-4 text-slate-300">{deal.aircraft_model} ({deal.tail_number})</td>
-                  <td className="p-4 text-slate-400">{deal.departure_window}</td>
-                  <td className="p-4 font-bold text-emerald-400">{formatMoney(deal.discount_price, currency)}</td>
+                  <td className="p-4 text-slate-600">{deal.aircraft_model} ({deal.tail_number})</td>
+                  <td className="p-4 text-slate-500">{deal.departure_window}</td>
+                  <td className="p-4 font-bold text-emerald-700">{formatMoney(deal.discount_price, currency)}</td>
                   <td className="p-4 text-right">
                     <button
                       type="button"
                       onClick={() => handleDeleteEmptyLeg(deal.empty_leg_id)}
-                      className="p-1.5 rounded-md bg-navy-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-navy-800 transition"
+                      className="p-1.5 rounded-lg bg-white hover:bg-red-50 text-slate-400 hover:text-red-600 border border-slate-200 transition"
                       title="Withdraw Deal"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -380,44 +374,44 @@ export default function OperatorDashboard({ currency = "USD" }) {
 
       {/* Modal: Add Aircraft */}
       {showAddAircraft && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-navy-950 border border-gold-500/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-navy-800 pb-3">
-              <h3 className="font-luxury font-bold text-lg text-white">Add New Fleet Aircraft</h3>
-              <button onClick={() => setShowAddAircraft(false)} className="text-slate-400 hover:text-white">✕</button>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="font-luxury font-bold text-2xl text-slate-900">Add New Fleet Aircraft</h3>
+              <button onClick={() => setShowAddAircraft(false)} className="text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
             <form onSubmit={handleAddAircraft} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Tail / Reg Number</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Tail / Reg Number</label>
                   <input
                     type="text"
                     required
                     value={newAircraft.tail_number}
                     onChange={(e) => setNewAircraft({ ...newAircraft, tail_number: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Model Name</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Model Name</label>
                   <input
                     type="text"
                     required
                     value={newAircraft.model}
                     onChange={(e) => setNewAircraft({ ...newAircraft, model: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Category</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Category</label>
                   <select
                     value={newAircraft.category}
                     onChange={(e) => setNewAircraft({ ...newAircraft, category: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   >
                     <option value="Light Jet">Light Jet</option>
                     <option value="Midsize Jet">Midsize Jet</option>
@@ -428,57 +422,57 @@ export default function OperatorDashboard({ currency = "USD" }) {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Passenger Seats</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Passenger Seats</label>
                   <input
                     type="number"
                     required
                     value={newAircraft.seats}
                     onChange={(e) => setNewAircraft({ ...newAircraft, seats: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Range (NM)</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Range (NM)</label>
                   <input
                     type="number"
                     required
                     value={newAircraft.range_nm}
                     onChange={(e) => setNewAircraft({ ...newAircraft, range_nm: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Speed (Knots)</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Speed (Knots)</label>
                   <input
                     type="number"
                     required
                     value={newAircraft.speed_knots}
                     onChange={(e) => setNewAircraft({ ...newAircraft, speed_knots: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Hourly Rate ($)</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Hourly Rate ($)</label>
                   <input
                     type="number"
                     required
                     value={newAircraft.hourly_rate}
                     onChange={(e) => setNewAircraft({ ...newAircraft, hourly_rate: e.target.value })}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Amenities Description</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Amenities Description</label>
                 <textarea
                   rows="2"
                   value={newAircraft.amenities}
                   onChange={(e) => setNewAircraft({ ...newAircraft, amenities: e.target.value })}
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                 />
               </div>
 
@@ -486,13 +480,13 @@ export default function OperatorDashboard({ currency = "USD" }) {
                 <button
                   type="button"
                   onClick={() => setShowAddAircraft(false)}
-                  className="px-4 py-2 rounded-lg bg-navy-800 text-slate-300 font-semibold"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg gold-gradient-bg text-navy-950 font-bold uppercase tracking-wider"
+                  className="px-5 py-2 rounded-xl cobalt-btn font-bold uppercase tracking-wider"
                 >
                   Save Aircraft
                 </button>
@@ -504,22 +498,22 @@ export default function OperatorDashboard({ currency = "USD" }) {
 
       {/* Modal: Post Empty Leg */}
       {showPostEmptyLeg && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-navy-950 border border-emerald-500/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-navy-800 pb-3">
-              <h3 className="font-luxury font-bold text-lg text-white flex items-center gap-2">
-                <Tag className="w-5 h-5 text-emerald-400" /> Post Empty-Leg Deal
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="font-luxury font-bold text-2xl text-slate-900 flex items-center gap-2">
+                <Tag className="w-5 h-5 text-emerald-600" /> Post Empty-Leg Deal
               </h3>
-              <button onClick={() => setShowPostEmptyLeg(false)} className="text-slate-400 hover:text-white">✕</button>
+              <button onClick={() => setShowPostEmptyLeg(false)} className="text-slate-400 hover:text-slate-700">✕</button>
             </div>
 
             <form onSubmit={handlePostEmptyLeg} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Assigned Aircraft</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Assigned Aircraft</label>
                 <select
                   value={elAircraftId}
                   onChange={(e) => setElAircraftId(e.target.value)}
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white font-semibold"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 font-semibold"
                 >
                   {fleet.map(a => (
                     <option key={a.aircraft_id} value={a.aircraft_id}>
@@ -548,58 +542,58 @@ export default function OperatorDashboard({ currency = "USD" }) {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Departure Window</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Departure Window</label>
                   <input
                     type="text"
                     required
                     value={elWindow}
                     onChange={(e) => setElWindow(e.target.value)}
                     placeholder="e.g. 2026-12-24 to 2026-12-26"
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Available Seats</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Available Seats</label>
                   <input
                     type="number"
                     required
                     value={elSeats}
                     onChange={(e) => setElSeats(e.target.value)}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 uppercase tracking-wider mb-1">Regular Rate ($)</label>
+                  <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Regular Rate ($)</label>
                   <input
                     type="number"
                     required
                     value={elRegPrice}
                     onChange={(e) => setElRegPrice(e.target.value)}
-                    className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                    className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-emerald-400 uppercase tracking-wider mb-1 font-bold">Deal Price ($)</label>
+                  <label className="block text-emerald-700 uppercase tracking-wider mb-1 font-bold">Deal Price ($)</label>
                   <input
                     type="number"
                     required
                     value={elDiscPrice}
                     onChange={(e) => setElDiscPrice(e.target.value)}
-                    className="w-full bg-navy-900 border border-emerald-500 rounded-lg p-2.5 text-emerald-300 font-bold"
+                    className="w-full bg-emerald-50 border border-emerald-300 rounded-xl p-2.5 text-emerald-800 font-bold"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Repositioning Notes</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Repositioning Notes</label>
                 <textarea
                   rows="2"
                   value={elNotes}
                   onChange={(e) => setElNotes(e.target.value)}
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900"
                 />
               </div>
 
@@ -607,13 +601,13 @@ export default function OperatorDashboard({ currency = "USD" }) {
                 <button
                   type="button"
                   onClick={() => setShowPostEmptyLeg(false)}
-                  className="px-4 py-2 rounded-lg bg-navy-800 text-slate-300 font-semibold"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-navy-950 font-bold uppercase tracking-wider"
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold uppercase tracking-wider"
                 >
                   Publish Deal
                 </button>
@@ -622,7 +616,6 @@ export default function OperatorDashboard({ currency = "USD" }) {
           </div>
         </div>
       )}
-
     </div>
   );
 }

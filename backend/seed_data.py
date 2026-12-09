@@ -127,7 +127,7 @@ def seed_database():
             1, 2, "N300EJ", "Embraer Phenom 300E", "Light Jet",
             7, 2010, 453, 4200.0, 1, "available", 84,
             "High-speed Ka-band Wi-Fi, Bongiovi Acoustic Sound, Forward Galley, Refreshment Center",
-            "https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=1200&q=80"
+            "/aircraft/jet-inflight.jpg"
         ),
         (
             2, 2, "N560XL", "Cessna Citation XLS+", "Midsize Jet",
@@ -145,13 +145,13 @@ def seed_database():
             4, 2, "N650ER", "Gulfstream G650ER", "Ultra Long Range",
             14, 7500, 516, 11500.0, 2, "available", 195,
             "100% Fresh Air Replenishment, Low Cabin Altitude (3,000 ft), Private Master Stateroom, Jet ConneX Ka-Band",
-            "https://images.unsplash.com/photo-1508614589041-895b88991e3e?auto=format&fit=crop&w=1200&q=80"
+            "/aircraft/jet-tarmac.jpg"
         ),
         (
             5, 5, "HB-GLB", "Bombardier Global 7500", "Ultra Long Range",
             16, 7700, 530, 12800.0, 18, "available", 210,
             "Four True Living Spaces, Nuage Zero-Gravity Seats, Master Suite with Full Shower, Pur Air System",
-            "https://images.unsplash.com/photo-1583073030864-f6556e792c30?auto=format&fit=crop&w=1200&q=80"
+            "/aircraft/cabin-interior.jpg"
         ),
         (
             6, 5, "HB-F8X", "Dassault Falcon 8X", "Heavy Jet",
@@ -163,13 +163,13 @@ def seed_database():
             7, 2, "N350KA", "Beechcraft King Air 350i", "Turboprop",
             8, 1800, 312, 2800.0, 4, "available", 71,
             "Rugged Short-Field Performance, Quiet Cabin Active Noise Cancellation, Double-Club Seating",
-            "https://images.unsplash.com/photo-1519074069444-1ba4ea16e6f1?auto=format&fit=crop&w=1200&q=80"
+            "/aircraft/jet-tarmac.jpg"
         ),
         (
             8, 5, "HB-P24", "Pilatus PC-24 Super Versatile Jet", "Light Jet",
             8, 2000, 440, 4400.0, 18, "available", 90,
             "Pallet-sized Cargo Door, Unpaved / Short Grass Runway Certified, BMW DesignWorks Interior",
-            "https://images.unsplash.com/photo-1540959733332-eab4deabeeaf?auto=format&fit=crop&w=1200&q=80"
+            "/aircraft/jet-inflight.jpg"
         )
     ]
     cursor.executemany("""

@@ -1,3 +1,4 @@
+import html
 import os
 import smtplib
 from email.message import EmailMessage
@@ -25,6 +26,7 @@ def send_otp_email(recipient_email: str, otp_code: str, full_name: Optional[str]
     smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
 
     greeting_name = full_name.strip() if full_name else "Valued Guest"
+    safe_greeting_name = html.escape(greeting_name)
 
     if not smtp_user or not smtp_pass:
         print(f"\n[SOVEREIGN AERO DEV OTP] To: {recipient_email} | Verification Code: {otp_code}\n")
@@ -52,7 +54,7 @@ def send_otp_email(recipient_email: str, otp_code: str, full_name: Optional[str]
         <h2 style="color: #D4AF37; letter-spacing: 3px; margin: 0;">SOVEREIGN AERO</h2>
         <p style="font-size: 11px; color: #94A3B8; letter-spacing: 2px; margin: 4px 0 0;">DIGITAL PRIVATE JET BROKERAGE</p>
       </div>
-      <p style="font-size: 14px; color: #E2E8F0;">Hello <strong>{greeting_name}</strong>,</p>
+      <p style="font-size: 14px; color: #E2E8F0;">Hello <strong>{safe_greeting_name}</strong>,</p>
       <p style="font-size: 13px; color: #CBD5E1; line-height: 1.6;">
         Use the one-time verification code below to verify your email address and activate your Sovereign Aero account:
       </p>

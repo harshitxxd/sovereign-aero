@@ -68,17 +68,22 @@ def calculate_quote_pricing(
     distance_nm: float,
     flight_time_hours: float,
     hourly_rate: float,
-    commission_rate: float = 0.12,
+    commission_rate: float = 0.08,
     num_fuel_stops: int = 0,
     round_trip: bool = False,
+    min_billable_hours_per_leg: float = 2.0,
+    gst_rate: float = 0.0,
 ) -> Dict[str, float]:
     """
-    Calculate base charter price, broker commission, and total price.
-    Supports one-way and round-trip itineraries.
+    Calculate base charter price, broker commission, optional domestic GST, and total price.
+    Enforces a 2-hour minimum billable floor per leg (standard charter operator practice).
     """
     legs_multiplier = 2 if round_trip else 1
     total_hours = round(flight_time_hours * legs_multiplier, 2)
-    flight_cost = total_hours * hourly_rate
+    min_billing_applied = flight_time_hours < min_billable_hours_per_leg
+    per_leg_billable = max(flight_time_hours, min_billable_hours_per_leg)
+    billable_hours = round(per_leg_billable * legs_multiplier, 2)
+    flight_cost = billable_hours * hourly_rate
 
     # Fixed FBO, landing, and ground handling allowance ($1,250 base per leg + $1,100 per fuel stop)
     landing_handling_fee = (1250.0 * legs_multiplier) + (num_fuel_stops * legs_multiplier * 1100.0)
@@ -87,19 +92,30 @@ def calculate_quote_pricing(
 
     base_price = round(flight_cost + landing_handling_fee + crew_allowance, 2)
     commission_amount = round(base_price * commission_rate, 2)
-    total_price = round(base_price + commission_amount, 2)
+    subtotal = round(base_price + commission_amount, 2)
+    tax_amount = round(subtotal * gst_rate, 2) if gst_rate > 0 else 0.0
+    total_price = round(subtotal + tax_amount, 2)
 
     return {
         "flight_time_hours": total_hours,
+        "billable_hours": billable_hours,
+        "min_billing_applied": min_billing_applied,
         "flight_cost": round(flight_cost, 2),
         "landing_handling_fee": round(landing_handling_fee, 2),
         "crew_allowance": round(crew_allowance, 2),
         "base_price": base_price,
         "commission_rate": commission_rate,
         "commission_amount": commission_amount,
+        "gst_rate": gst_rate,
+        "tax_amount": tax_amount,
         "total_price": total_price,
         "round_trip": round_trip,
     }
+
+
+def is_route_feasible(direct_distance_nm: float, aircraft_range_nm: int, fuel_stops: List[Dict]) -> bool:
+    """Return True if the route is within 90% safe range non-stop or has valid fuel stops."""
+    return direct_distance_nm <= (aircraft_range_nm * 0.90) or len(fuel_stops) > 0
 
 
 def find_fuel_stops(

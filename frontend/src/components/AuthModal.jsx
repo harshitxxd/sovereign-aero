@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { User, Shield, Briefcase, Lock, Mail, X, KeyRound, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Lock, X, KeyRound, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { api } from '../api';
 
-export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
+export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotice = null }) {
   const [isRegister, setIsRegister] = useState(false);
-  const [registerStep, setRegisterStep] = useState(1); // 1: details, 2: OTP verification
+  const [registerStep, setRegisterStep] = useState(1);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -12,8 +12,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [companyName, setCompanyName] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpNotice, setOtpNotice] = useState(null);
-  const [devOtpHint, setDevOtpHint] = useState(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [pendingNotice, setPendingNotice] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -29,8 +29,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     setRegisterStep(1);
     setOtpCode('');
     setOtpNotice(null);
-    setDevOtpHint(null);
     setResendCooldown(0);
+    setPendingNotice(null);
     setError(null);
   };
 
@@ -44,9 +44,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       setOtpNotice(
         res.delivery_mode === 'smtp'
           ? `A 6-digit verification code was emailed to ${email}.`
-          : `Local dev mode (SMTP not configured): check backend terminal or use the preview code below.`
+          : `Local dev mode (SMTP not configured): check the backend terminal for your 6-digit verification code.`
       );
-      setDevOtpHint(res.dev_otp || null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -74,6 +73,12 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           role,
           company_name: companyName,
         });
+        if (data.pending_verification) {
+          resetRegisterFlow();
+          setPendingNotice(data.message || 'Your operator account was created and is pending broker verification.');
+          setIsRegister(false);
+          return;
+        }
         resetRegisterFlow();
         onAuthSuccess(data.user);
       } else {
@@ -88,46 +93,31 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     }
   };
 
-  const handleQuickLogin = async (demoEmail, demoPass) => {
-    setError(null);
-    setLoading(true);
-    try {
-      const data = await api.login(demoEmail, demoPass);
-      onAuthSuccess(data.user);
-      onClose();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-navy-950 border border-gold-500/40 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl relative space-y-5 max-h-[92vh] overflow-y-auto">
-        
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+      <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl relative space-y-5 max-h-[92vh] overflow-y-auto">
         <button
           onClick={() => {
             resetRegisterFlow();
             onClose();
           }}
-          className="absolute top-5 right-5 text-slate-400 hover:text-white transition"
+          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 transition"
         >
           <X className="w-5 h-5" />
         </button>
 
         <div className="text-center">
-          <div className="w-12 h-12 rounded-2xl bg-gold-500/20 text-gold-400 flex items-center justify-center mx-auto mb-3 border border-gold-500/40">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-700 flex items-center justify-center mx-auto mb-3 border border-blue-200">
             {isRegister && registerStep === 2 ? <KeyRound className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
           </div>
-          <h2 className="font-luxury font-bold text-2xl text-white">
+          <h2 className="font-luxury font-bold text-3xl text-slate-900">
             {isRegister
               ? registerStep === 2
                 ? "Verify Your Email"
                 : "Create Sovereign Account"
               : "Access Terminal"}
           </h2>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs text-slate-500 mt-1">
             {isRegister
               ? registerStep === 2
                 ? `Enter the 6-digit OTP sent to ${email}`
@@ -136,59 +126,28 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           </p>
         </div>
 
-        {/* Quick Viva Demo Fillers */}
-        {!isRegister && (
-          <div className="bg-navy-900/80 p-3.5 rounded-xl border border-navy-800 space-y-2">
-            <div className="text-[10px] uppercase font-bold text-gold-400 tracking-wider">
-              Quick Demo Sign-In (Select Role)
-            </div>
-            <div className="grid grid-cols-3 gap-2 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('client@apexjets.com', 'client123')}
-                className="p-2 rounded-lg bg-navy-800 hover:bg-navy-750 text-slate-200 border border-navy-700 hover:border-gold-500 transition text-center"
-              >
-                <User className="w-3.5 h-3.5 mx-auto mb-1 text-gold-400" />
-                <b>Client</b>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('operator@skylinefleet.com', 'operator123')}
-                className="p-2 rounded-lg bg-navy-800 hover:bg-navy-750 text-slate-200 border border-navy-700 hover:border-gold-500 transition text-center"
-              >
-                <Briefcase className="w-3.5 h-3.5 mx-auto mb-1 text-gold-400" />
-                <b>Operator</b>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('broker@sovereigncharter.com', 'broker123')}
-                className="p-2 rounded-lg bg-navy-800 hover:bg-navy-750 text-slate-200 border border-navy-700 hover:border-gold-500 transition text-center"
-              >
-                <Shield className="w-3.5 h-3.5 mx-auto mb-1 text-gold-400" />
-                <b>Broker</b>
-              </button>
-            </div>
+        {pendingNotice && !error && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-xs font-medium">
+            {pendingNotice}
+          </div>
+        )}
+
+        {contextNotice && !error && !pendingNotice && (
+          <div className="bg-blue-50 border border-blue-200 text-blue-800 p-3 rounded-xl text-xs font-medium">
+            {contextNotice}
           </div>
         )}
 
         {error && (
-          <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-lg text-xs">
+          <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-xs">
             {error}
           </div>
         )}
 
         {otpNotice && isRegister && registerStep === 2 && (
-          <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 p-3 rounded-xl text-xs space-y-1.5">
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
-              <span>{otpNotice}</span>
-            </div>
-            {devOtpHint && (
-              <div className="bg-navy-950/80 border border-gold-500/40 rounded-lg px-3 py-2 flex items-center justify-between">
-                <span className="text-[11px] text-slate-300">Dev Mode OTP Preview:</span>
-                <span className="font-mono font-bold text-base tracking-[0.25em] text-gold-400">{devOtpHint}</span>
-              </div>
-            )}
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-xs flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+            <span>{otpNotice}</span>
           </div>
         )}
 
@@ -196,38 +155,37 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           {isRegister && registerStep === 1 && (
             <>
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Full Name</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Full Name</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Lord Sterling"
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-gold-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Role Type</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Role Type</label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-gold-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 >
                   <option value="client">Client (Charter Traveler / Family Office)</option>
                   <option value="operator">Operator (Aircraft Fleet Owner / Carrier)</option>
-                  <option value="broker">Broker / Admin (Charter Brokerage)</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Company / Organization</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Company / Organization</label>
                 <input
                   type="text"
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
                   placeholder="Apex Holdings"
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-gold-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
             </>
@@ -236,19 +194,19 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           {(!isRegister || registerStep === 1) && (
             <>
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Email Address</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Email Address</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="user@domain.com"
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-gold-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">Password</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Password</label>
                 <input
                   type="password"
                   required
@@ -256,7 +214,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full bg-navy-900 border border-navy-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-gold-500"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
               </div>
             </>
@@ -265,7 +223,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           {isRegister && registerStep === 2 && (
             <div className="space-y-3">
               <div>
-                <label className="block text-slate-400 uppercase tracking-wider mb-1">6-Digit Verification OTP</label>
+                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">6-Digit Verification OTP</label>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -274,7 +232,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="123456"
-                  className="w-full bg-navy-900 border border-gold-500/50 rounded-lg p-3 text-center font-mono text-xl tracking-[0.4em] text-gold-300 focus:outline-none focus:border-gold-400"
+                  className="w-full bg-slate-50 border border-blue-300 rounded-xl p-3 text-center font-mono text-xl tracking-[0.4em] text-slate-900 focus:outline-none focus:border-blue-600"
                 />
               </div>
 
@@ -282,7 +240,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                 <button
                   type="button"
                   onClick={resetRegisterFlow}
-                  className="text-slate-400 hover:text-white flex items-center gap-1"
+                  className="text-slate-500 hover:text-slate-900 flex items-center gap-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Edit Email / Details
                 </button>
@@ -290,7 +248,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   type="button"
                   disabled={resendCooldown > 0 || loading}
                   onClick={handleRequestOtp}
-                  className="text-gold-400 hover:underline disabled:text-slate-500 disabled:no-underline"
+                  className="text-blue-700 font-semibold hover:underline disabled:text-slate-400 disabled:no-underline"
                 >
                   {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
                 </button>
@@ -301,31 +259,30 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-lg gold-gradient-bg text-navy-950 font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all shadow-lg shadow-gold-500/20 disabled:opacity-50"
+            className="w-full py-3 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider disabled:opacity-50"
           >
             {loading
               ? "Processing..."
               : isRegister
               ? registerStep === 1
-                ? "Send Email Verification OTP"
+                ? "Send 6-Digit Email OTP"
                 : "Verify OTP & Complete Registration"
-              : "Authenticate & Sign In"}
+              : "Authenticate"}
           </button>
         </form>
 
-        <div className="text-center pt-1">
+        <div className="text-center text-xs text-slate-500 pt-3 border-t border-slate-100">
           <button
             type="button"
             onClick={() => {
               setIsRegister(!isRegister);
               resetRegisterFlow();
             }}
-            className="text-xs text-gold-400 hover:underline"
+            className="text-blue-700 font-semibold hover:underline"
           >
-            {isRegister ? "Already have an account? Sign in" : "Need an account? Register with Email OTP"}
+            {isRegister ? "Already have an account? Sign in" : "New user? Create an account"}
           </button>
         </div>
-
       </div>
     </div>
   );

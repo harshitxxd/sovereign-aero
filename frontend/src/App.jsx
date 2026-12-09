@@ -8,67 +8,65 @@ import ClientDashboard from './views/ClientDashboard';
 import OperatorDashboard from './views/OperatorDashboard';
 import BrokerDashboard from './views/BrokerDashboard';
 import AboutView from './views/AboutView';
-import { getCurrentUserFromStorage, getAuthToken, setCurrentUserInStorage, api } from './api';
-import { Plane } from 'lucide-react';
+import { api } from './api';
+import { useHashRoute } from './hooks/useHashRoute';
+import { Plane, Lock } from 'lucide-react';
 
-const DEMO_CREDENTIALS = {
-  client: { email: "client@apexjets.com", pass: "client123", fallbackTab: "client" },
-  operator: { email: "operator@skylinefleet.com", pass: "operator123", fallbackTab: "operator" },
-  broker: { email: "broker@sovereigncharter.com", pass: "broker123", fallbackTab: "broker" },
-};
+function PortalAuthGuard({ roleLabel, onOpenAuth }) {
+  return (
+    <div className="max-w-lg mx-auto my-12 bg-white border border-slate-200 rounded-3xl p-8 text-center shadow-sm space-y-4">
+      <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center mx-auto">
+        <Lock className="w-6 h-6" />
+      </div>
+      <h2 className="font-luxury font-bold text-3xl text-slate-900">
+        {roleLabel} Access Required
+      </h2>
+      <p className="text-xs text-slate-600 leading-relaxed">
+        Sign in with an authorized <strong className="text-slate-900">{roleLabel}</strong> account to view live missions,
+        manage fleet pricing, or authorize brokerage quotes.
+      </p>
+      <button
+        type="button"
+        onClick={onOpenAuth}
+        className="px-6 py-2.5 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider"
+      >
+        Sign In / Register
+      </button>
+    </div>
+  );
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('search');
-  const [currency, setCurrency] = useState('USD');
+  const [activeTab, setActiveTab] = useHashRoute('search');
+  const [currency, setCurrency] = useState(() => localStorage.getItem('sovereign_currency') || 'USD');
   const [preselectedAircraft, setPreselectedAircraft] = useState(null);
-  const [currentUser, setCurrentUser] = useState(() => {
-    const saved = getCurrentUserFromStorage();
-    if (saved) return saved;
-    return {
-      user_id: 1,
-      full_name: "Alexandre Mercer",
-      email: "client@apexjets.com",
-      role: "client",
-      company_name: "Apex Global Family Office"
-    };
-  });
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [authNotice, setAuthNotice] = useState(null);
 
-  // Ensure a real JWT token is acquired on initial load for the demo identity
-  useEffect(() => {
-    if (!getAuthToken() && currentUser?.role && DEMO_CREDENTIALS[currentUser.role]) {
-      const creds = DEMO_CREDENTIALS[currentUser.role];
-      api.login(creds.email, creds.pass).then((data) => {
-        setCurrentUser(data.user);
-      }).catch(() => {});
-    }
-  }, []);
-
-  useEffect(() => {
-    setCurrentUserInStorage(currentUser);
-  }, [currentUser]);
-
-  const handleSwitchRole = async (role) => {
-    const creds = DEMO_CREDENTIALS[role];
-    if (!creds) return;
-    try {
-      const data = await api.login(creds.email, creds.pass);
-      setCurrentUser(data.user);
-    } catch {
-      if (role === 'client') {
-        setCurrentUser({ user_id: 1, full_name: "Alexandre Mercer", email: creds.email, role: "client", company_name: "Apex Global Family Office" });
-      } else if (role === 'operator') {
-        setCurrentUser({ user_id: 2, full_name: "Elena Rostova", email: creds.email, role: "operator", company_name: "Skyline Executive Aviation Ltd" });
-      } else if (role === 'broker') {
-        setCurrentUser({ user_id: 3, full_name: "Marcus Sterling", email: creds.email, role: "broker", company_name: "Sovereign International Air Brokerage" });
-      }
-    }
-    setActiveTab(creds.fallbackTab);
+  const openAuthModal = (reason = null) => {
+    setAuthNotice(reason);
+    setIsAuthOpen(true);
   };
 
-  const handleLogout = () => {
-    api.logout();
+  useEffect(() => {
+    localStorage.setItem('sovereign_currency', currency);
+  }, [currency]);
+
+  useEffect(() => {
+    api.getMe()
+      .then((user) => setCurrentUser(user))
+      .catch(() => setCurrentUser(null))
+      .finally(() => setAuthChecked(true));
+  }, []);
+
+  const handleLogout = async () => {
+    await api.logout();
     setCurrentUser(null);
+    if (activeTab === 'client' || activeTab === 'operator' || activeTab === 'broker') {
+      setActiveTab('search');
+    }
   };
 
   const handleSelectJetForQuote = (jet) => {
@@ -76,29 +74,33 @@ export default function App() {
     setActiveTab('search');
   };
 
+  const rolePortalTab = currentUser?.role === 'operator'
+    ? 'operator'
+    : currentUser?.role === 'broker'
+      ? 'broker'
+      : 'client';
+
   return (
-    <div className="min-h-screen bg-navy-950 text-slate-100 flex flex-col font-sans selection:bg-gold-500 selection:text-navy-950">
-      
-      {/* Navigation Header */}
+    <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         currentUser={currentUser}
-        onSwitchRole={handleSwitchRole}
         onLogout={handleLogout}
-        onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenAuth={() => openAuthModal(null)}
         currency={currency}
         setCurrency={setCurrency}
       />
 
-      {/* Main Content Viewport */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+      <main key={activeTab} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 animate-fade-in">
         {activeTab === 'search' && (
           <HomeSearchView
             onNavigateToClient={() => setActiveTab('client')}
             preselectedAircraft={preselectedAircraft}
             onClearPreselectedAircraft={() => setPreselectedAircraft(null)}
             currency={currency}
+            currentUser={currentUser}
+            onOpenAuth={openAuthModal}
           />
         )}
 
@@ -110,22 +112,38 @@ export default function App() {
         )}
 
         {activeTab === 'empty-legs' && (
-          <EmptyLegsView currency={currency} />
-        )}
-
-        {activeTab === 'client' && (
-          <ClientDashboard
-            onNavigateToSearch={() => setActiveTab('search')}
+          <EmptyLegsView
             currency={currency}
+            currentUser={currentUser}
+            onOpenAuth={openAuthModal}
           />
         )}
 
+        {activeTab === 'client' && (
+          !authChecked ? null : currentUser ? (
+            <ClientDashboard
+              onNavigateToSearch={() => setActiveTab('search')}
+              currency={currency}
+            />
+          ) : (
+            <PortalAuthGuard roleLabel="Client Portal" onOpenAuth={() => openAuthModal('Sign in as a Client to access your charter dossier.')} />
+          )
+        )}
+
         {activeTab === 'operator' && (
-          <OperatorDashboard currency={currency} />
+          !authChecked ? null : currentUser && (currentUser.role === 'operator' || currentUser.role === 'broker') ? (
+            <OperatorDashboard currency={currency} />
+          ) : (
+            <PortalAuthGuard roleLabel="Operator Fleet" onOpenAuth={() => openAuthModal('Sign in as an Operator to manage fleet availability and empty legs.')} />
+          )
         )}
 
         {activeTab === 'broker' && (
-          <BrokerDashboard currency={currency} />
+          !authChecked ? null : currentUser && currentUser.role === 'broker' ? (
+            <BrokerDashboard currency={currency} />
+          ) : (
+            <PortalAuthGuard roleLabel="Broker Admin" onOpenAuth={() => openAuthModal('Sign in as a Broker to authorize quotes and verify accounts.')} />
+          )
         )}
 
         {activeTab === 'about' && (
@@ -133,47 +151,52 @@ export default function App() {
         )}
       </main>
 
-      {/* Luxury Footer */}
-      <footer className="border-t border-navy-800 bg-navy-950/80 mt-20 py-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-slate-400">
+      <footer className="border-t border-slate-200 bg-white mt-20 py-10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-slate-500">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gold-500/20 text-gold-400 flex items-center justify-center border border-gold-500/30">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-gold-300 flex items-center justify-center shadow-sm">
               <Plane className="w-4 h-4 -rotate-45" />
             </div>
             <div>
-              <div className="font-luxury font-bold text-slate-200 text-sm">SOVEREIGN AERO BROKERAGE</div>
-              <div className="text-[10px] text-slate-500">Haversine Great-Circle Pricing • Part 135 Fleet Dispatch</div>
+              <div className="font-luxury font-bold text-slate-900 text-base tracking-wide">SOVEREIGN AERO</div>
+              <div className="text-[11px] text-slate-500">Haversine Great-Circle Pricing • Part 135 Fleet Dispatch</div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-6 text-[11px] font-semibold text-slate-400">
-            <button onClick={() => setActiveTab('search')} className="hover:text-gold-400 transition">Charter Search</button>
-            <button onClick={() => setActiveTab('fleet')} className="hover:text-gold-400 transition">Fleet Directory</button>
-            <button onClick={() => setActiveTab('empty-legs')} className="hover:text-gold-400 transition">Empty Legs</button>
-            <button onClick={() => setActiveTab('client')} className="hover:text-gold-400 transition">Client Dossier</button>
-            <button onClick={() => setActiveTab('broker')} className="hover:text-gold-400 transition">Broker Terminal</button>
-            <button onClick={() => setActiveTab('about')} className="hover:text-gold-400 transition">About</button>
+          <div className="flex flex-wrap items-center justify-center gap-5 text-[11px] font-semibold text-slate-600">
+            <button onClick={() => setActiveTab('search')} className="hover:text-blue-700 transition">Charter Search</button>
+            <button onClick={() => setActiveTab('fleet')} className="hover:text-blue-700 transition">Fleet Directory</button>
+            <button onClick={() => setActiveTab('empty-legs')} className="hover:text-blue-700 transition">Empty Legs</button>
+            {currentUser && (
+              <button onClick={() => setActiveTab(rolePortalTab)} className="hover:text-blue-700 transition">
+                My Portal
+              </button>
+            )}
+            <button onClick={() => setActiveTab('about')} className="hover:text-blue-700 transition">About</button>
           </div>
 
-          <div className="text-right text-[11px] text-slate-500">
-            <div>© 2026 Sovereign Aero International Inc. All rights reserved.</div>
-            <div className="text-[10px] text-gold-500/70">Certified Aviation Brokerage • FAA &amp; EASA Compliant</div>
+          <div className="text-center md:text-right text-[11px] text-slate-500">
+            <div>© 2026 Sovereign Aero International Inc.</div>
+            <div className="text-[10px] font-semibold text-gold-600">Certified Aviation Brokerage • FAA &amp; EASA Compliant</div>
           </div>
         </div>
       </footer>
 
-      {/* Auth Modal */}
       <AuthModal
         isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
+        contextNotice={authNotice}
+        onClose={() => {
+          setIsAuthOpen(false);
+          setAuthNotice(null);
+        }}
         onAuthSuccess={(user) => {
+          setAuthNotice(null);
           setCurrentUser(user);
           if (user.role === 'operator') setActiveTab('operator');
           else if (user.role === 'broker') setActiveTab('broker');
           else setActiveTab('client');
         }}
       />
-
     </div>
   );
 }

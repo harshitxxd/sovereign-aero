@@ -26,6 +26,9 @@ def hash_password(password: str) -> str:
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
     return f"pbkdf2_sha256${salt}${digest.hex()}"
 
+def needs_password_rehash(hashed_password: str) -> bool:
+    return not hashed_password.startswith("pbkdf2_sha256$")
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     if hashed_password.startswith("pbkdf2_sha256$"):
         _, salt, expected = hashed_password.split("$", 2)

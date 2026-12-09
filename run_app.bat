@@ -5,6 +5,8 @@ echo Starting Sovereign Aero Platform...
 echo ===================================================
 
 echo [1/2] Starting FastAPI Backend on http://127.0.0.1:8000 ...
+set "SOVEREIGN_JWT_SECRET=local-development-secret-change-before-production-2026"
+set "SOVEREIGN_CORS_ORIGINS=http://127.0.0.1:5173,http://localhost:5173"
 start "Sovereign Backend (FastAPI)" cmd /k "cd /d %~dp0backend && python -m uvicorn main:app --port 8000 --reload"
 
 timeout /t 2 >nul

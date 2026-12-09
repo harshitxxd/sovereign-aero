@@ -6,22 +6,22 @@ import { Layers, Plane } from 'lucide-react';
 // Map tile themes (all 100% free, public, keyless & vibrant)
 const MAP_THEMES = {
   satellite: {
-    name: '🛰️ Vivid Satellite',
+    name: 'Satellite',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, Maxar, Earthstar Geographics'
   },
   topo: {
-    name: '🗺️ Full Color Topo',
+    name: 'Topo',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, HERE, Garmin, Intermap, USGS'
   },
   osm: {
-    name: '🌍 Vibrant Streets',
+    name: 'Streets',
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors'
   },
   natgeo: {
-    name: '🧭 NatGeo Atlas',
+    name: 'Atlas',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; National Geographic Society, Esri'
   }
@@ -140,8 +140,8 @@ const createAirportIcon = (code, city, type = 'origin') => {
         "></div>
       </div>
     `,
-    iconSize: [60, 48],
-    iconAnchor: [30, 48],
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
   });
 };
 
@@ -160,7 +160,6 @@ const createJetMidwayIcon = () => {
         display: flex;
         align-items: center;
         justify-content: center;
-        transform: translate(-50%, -50%);
         animation: pulse 2s infinite;
       ">
         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="#FFFFFF" stroke="#0A1128" stroke-width="1.5">
@@ -177,7 +176,16 @@ function MapAutoBounds({ bounds }) {
   const map = useMap();
   useEffect(() => {
     if (bounds && bounds.length > 0) {
-      map.fitBounds(bounds, { padding: [60, 60], maxZoom: 8, animate: true });
+      map.invalidateSize();
+      const frame = window.requestAnimationFrame(() => {
+        map.fitBounds(L.latLngBounds(bounds), {
+          paddingTopLeft: [48, 72],
+          paddingBottomRight: [48, 48],
+          maxZoom: 7,
+          animate: false
+        });
+      });
+      return () => window.cancelAnimationFrame(frame);
     }
   }, [bounds, map]);
   return null;
@@ -207,9 +215,9 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
     return Math.round(((computedDist / 450) + 0.5) * 100) / 100;
   }, [computedDist, flightTimeHours]);
 
-  // Build route segments & midpoint (supports 0, 1, or multiple fuel stops)
-  const { polylineCoords, mapBounds, stopsList, midpoint } = useMemo(() => {
-    if (!hasRoute) return { polylineCoords: [], mapBounds: [], stopsList: [], midpoint: null };
+  // Build route segments & midpoint (supports 0, 1, or multiple fuel stops, and splits across antimeridian ±180°)
+  const { polylineSegments, mapBounds, stopsList, midpoint } = useMemo(() => {
+    if (!hasRoute) return { polylineSegments: [], mapBounds: [], stopsList: [], midpoint: null };
 
     const stops = Array.isArray(fuelStops) ? fuelStops : [];
     const waypoints = [origin, ...stops, destination];
@@ -226,12 +234,25 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
       coords = [...coords, ...seg];
     }
 
+    // Split polyline whenever longitude jumps > 180° (antimeridian crossing)
+    const segments = [];
+    let currentSeg = [];
+    for (let i = 0; i < coords.length; i++) {
+      if (i > 0 && Math.abs(coords[i][1] - coords[i - 1][1]) > 180) {
+        if (currentSeg.length > 1) segments.push(currentSeg);
+        currentSeg = [coords[i]];
+      } else {
+        currentSeg.push(coords[i]);
+      }
+    }
+    if (currentSeg.length > 0) segments.push(currentSeg);
+
     const allPoints = waypoints.map((w) => [w.latitude, w.longitude]);
     const midIdx = Math.floor(coords.length / 2);
     const mid = coords[midIdx] || null;
 
     return {
-      polylineCoords: coords,
+      polylineSegments: segments,
       mapBounds: allPoints,
       stopsList: stops,
       midpoint: mid
@@ -242,49 +263,48 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
   const currentTile = MAP_THEMES[selectedTheme] || MAP_THEMES.satellite;
 
   return (
-    <div className="relative w-full h-[440px] rounded-2xl overflow-hidden border-2 border-gold-500/40 shadow-2xl bg-navy-950">
-      
-      {/* Flight Stats Glass Badge */}
+    <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-lg bg-white">
+      {/* Flight Stats Telemetry Strip (above map so nothing overlaps pins or theme switcher) */}
       {hasRoute && (
-        <div className="absolute top-4 left-4 z-[400] glass-panel-glow px-4 py-2.5 rounded-xl border border-gold-400/50 flex items-center gap-4 text-xs shadow-2xl backdrop-blur-md">
-          <div>
-            <span className="text-sky-300 block uppercase tracking-wider text-[10px] font-bold">Great-Circle Flight</span>
-            <span className="font-bold text-amber-300 text-sm">{computedDist.toLocaleString()} NM</span>
-          </div>
-          <div className="h-7 w-px bg-slate-700/80" />
-          <div>
-            <span className="text-emerald-300 block uppercase tracking-wider text-[10px] font-bold">Est. Flight Time</span>
-            <span className="font-bold text-white text-sm">
-              {Math.floor(computedHours)}h {Math.round((computedHours % 1) * 60)}m
-            </span>
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-4">
+            <div>
+              <span className="text-blue-700 block uppercase tracking-wider text-[10px] font-bold">Great-Circle</span>
+              <span className="font-bold font-mono text-slate-900 text-sm">{computedDist.toLocaleString()} NM</span>
+            </div>
+            <div className="h-6 w-px bg-slate-200" />
+            <div>
+              <span className="text-emerald-700 block uppercase tracking-wider text-[10px] font-bold">Est. Flight Time</span>
+              <span className="font-bold font-mono text-slate-900 text-sm">
+                {Math.floor(computedHours)}h {Math.round((computedHours % 1) * 60)}m
+              </span>
+            </div>
           </div>
           {stopsList.length > 0 && (
-            <>
-              <div className="h-7 w-px bg-slate-700/80" />
-              <div>
-                <span className="text-amber-400 block uppercase tracking-wider text-[10px] font-bold">
-                  {stopsList.length > 1 ? `${stopsList.length} Fuel Stops` : 'Refueling Hub'}
-                </span>
-                <span className="font-semibold text-amber-200">
-                  {stopsList.map((s) => s.iata_code || s.icao_code).join(' → ')}
-                </span>
-              </div>
-            </>
+            <div className="bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+              <span className="text-amber-700 uppercase tracking-wider text-[9px] font-bold mr-1.5">
+                {stopsList.length > 1 ? `${stopsList.length} Stops:` : 'Fuel Stop:'}
+              </span>
+              <span className="font-semibold font-mono text-amber-900">
+                {stopsList.map((s) => s.iata_code || s.icao_code).join(' → ')}
+              </span>
+            </div>
           )}
         </div>
       )}
 
-      {/* Map Style Selector Pill (Top Right) */}
-      <div className="absolute top-4 right-4 z-[400] glass-panel p-1.5 rounded-xl border border-white/20 flex items-center gap-1 text-xs shadow-2xl backdrop-blur-md">
+      <div className="relative w-full h-[410px] bg-slate-100">
+        {/* Map Style Selector Pill (Top Right) */}
+        <div className="absolute top-3 right-3 z-[400] bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200 flex items-center gap-0.5 text-xs shadow-lg">
         {Object.entries(MAP_THEMES).map(([key, t]) => (
           <button
             key={key}
             type="button"
             onClick={() => setSelectedTheme(key)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+            className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all whitespace-nowrap ${
               selectedTheme === key
-                ? 'bg-amber-400 text-navy-950 shadow-md scale-105'
-                : 'text-slate-300 hover:text-white hover:bg-white/10'
+                ? 'bg-slate-900 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
             {t.name}
@@ -294,16 +314,21 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
 
       <MapContainer
         center={hasRoute ? [origin.latitude, origin.longitude] : defaultCenter}
-        zoom={hasRoute ? 4 : 3}
+        zoom={hasRoute ? 5 : 3}
+        zoomControl={false}
         scrollWheelZoom={true}
+        minZoom={2}
+        maxBounds={[[-85, -180], [85, 180]]}
+        maxBoundsViscosity={1}
         className="h-full w-full"
       >
-        <ZoomControl position="topright" />
+        <ZoomControl position="bottomright" />
         <TileLayer
           key={selectedTheme}
           attribution={currentTile.attribution}
           url={currentTile.url}
           maxZoom={18}
+          noWrap={true}
         />
 
         {hasRoute && (
@@ -334,28 +359,30 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
               }}
             />
 
-            {/* Outer Glowing Cyan Shadow Route */}
-            <Polyline
-              positions={polylineCoords}
-              pathOptions={{
-                color: '#00F0FF',
-                weight: 8,
-                opacity: 0.45,
-                lineCap: 'round',
-                lineJoin: 'round'
-              }}
-            />
-
-            {/* Main Vibrant Gold Flight Path */}
-            <Polyline
-              positions={polylineCoords}
-              pathOptions={{
-                color: '#F59E0B',
-                weight: 4,
-                opacity: 0.95,
-                dashArray: stopsList.length > 0 ? '8, 8' : undefined,
-              }}
-            />
+            {/* Outer Glowing Cyan Shadow Route + Main Gold Path (split at antimeridian) */}
+            {polylineSegments.map((seg, idx) => (
+              <React.Fragment key={idx}>
+                <Polyline
+                  positions={seg}
+                  pathOptions={{
+                    color: '#00F0FF',
+                    weight: 8,
+                    opacity: 0.45,
+                    lineCap: 'round',
+                    lineJoin: 'round'
+                  }}
+                />
+                <Polyline
+                  positions={seg}
+                  pathOptions={{
+                    color: '#F59E0B',
+                    weight: 4,
+                    opacity: 0.95,
+                    dashArray: stopsList.length > 0 ? '8, 8' : undefined,
+                  }}
+                />
+              </React.Fragment>
+            ))}
 
             {/* Midpoint Airborne Jet Icon */}
             {midpoint && (
@@ -419,7 +446,8 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
 
           </>
         )}
-      </MapContainer>
+        </MapContainer>
+      </div>
     </div>
   );
 }

@@ -193,7 +193,7 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
             otp_code=valid_otp,
             role="client"
         ))
-        self.assertIn("access_token", good_reg)
+        self.assertIn("token_type", good_reg)
         self.assertEqual(good_reg["user"]["email"], test_email)
 
         # Clean up test user and OTP rows from charter.db

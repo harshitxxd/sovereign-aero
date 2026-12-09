@@ -87,15 +87,10 @@ Frontend will be live at: **`http://127.0.0.1:5173`**
 
 ---
 
-## 👥 Demo User Credentials (Quick Role Switcher Available in UI)
+## 👤 Demo Accounts
 
-| Role | Name | Email | Password | Permissions & Features |
-| --- | --- | --- | --- | --- |
-| **Client** | Alexandre Mercer | `client@apexjets.com` | `client123` | Search routes, instant quotes, request flights, accept quotes, download PDF. |
-| **Operator** | Elena Rostova | `operator@skylinefleet.com` | `operator123` | Manage fleet, add aircraft, adjust base hourly rates, post empty legs. |
-| **Broker / Admin** | Marcus Sterling | `broker@sovereigncharter.com` | `broker123` | Adjust commission margins, authorize quotes, manage booking pipeline, system KPIs. |
-
-*(Note: The navbar features a 1-click **Quick Role Switcher** dropdown to seamlessly switch roles during viva and live presentations without retyping credentials).*
+Demo account credentials should be created only in the local development database using secure,
+environment-managed values. They must not be hard-coded in frontend source files.
 
 ---
 
