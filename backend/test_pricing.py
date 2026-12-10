@@ -3,6 +3,7 @@ import uuid
 from unittest.mock import patch
 from fastapi import HTTPException
 from main import send_registration_otp, register, SendOtpRequest, RegisterRequest
+from email_service import send_otp_email
 from pricing import (
     haversine_distance_nm,
     estimate_flight_time_hours,
@@ -202,6 +203,16 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
         conn.execute("DELETE FROM email_otps WHERE email = ?", (test_email,))
         conn.commit()
         conn.close()
+
+    def test_production_otp_fails_closed_without_smtp(self):
+        with patch.dict("os.environ", {
+            "SOVEREIGN_ENV": "production",
+            "SMTP_USER": "",
+            "SMTP_PASS": "",
+        }), patch("builtins.print") as print_mock:
+            with self.assertRaises(RuntimeError):
+                send_otp_email("test@example.com", "123456")
+        print_mock.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

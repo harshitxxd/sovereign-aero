@@ -339,13 +339,13 @@ export default function FleetView({ onSelectJetForQuote, currency = "USD" }) {
 
             <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-2xl p-4">
               <div>
-                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block">Part 135 Carrier</span>
+                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block">Operator Verification</span>
                 <span className="font-bold text-slate-900 text-sm">
                   {selectedJet.operator_company || selectedJet.operator_name || 'Skyline Aviation'}
                 </span>
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                <ShieldCheck className="w-3.5 h-3.5" /> Verified
+                <ShieldCheck className="w-3.5 h-3.5" /> Review Status
               </span>
             </div>
 

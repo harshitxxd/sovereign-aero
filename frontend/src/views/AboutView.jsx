@@ -88,8 +88,8 @@ export default function AboutView({ onNavigate }) {
 
         <div className="terminal-card rounded-2xl p-5">
           <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-1">Compliance Standard</div>
-          <div className="text-3xl font-luxury font-bold text-gold-600">Part 135</div>
-          <div className="text-[11px] text-slate-500 mt-1">FAA &amp; EASA AOC verified carriers</div>
+          <div className="text-3xl font-luxury font-bold text-gold-600">Operator Review</div>
+          <div className="text-[11px] text-slate-500 mt-1">Carrier credentials verified before activation</div>
         </div>
       </section>
 

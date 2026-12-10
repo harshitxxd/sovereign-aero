@@ -60,6 +60,26 @@ export const api = {
     return res.json();
   },
 
+  requestPasswordReset: async (email) => {
+    const res = await fetch(`${API_BASE}/auth/password-reset/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Password reset request failed"));
+    return res.json();
+  },
+
+  confirmPasswordReset: async (payload) => {
+    const res = await fetch(`${API_BASE}/auth/password-reset/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseError(res, "Password reset failed"));
+    return res.json();
+  },
+
   getMe: async () => {
     const res = await fetch(`${API_BASE}/auth/me`, {
       credentials: "include",

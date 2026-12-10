@@ -132,7 +132,7 @@ export default function ClientDashboard({ onNavigateToSearch, currency = "USD" }
             Charter Requests &amp; Approved Quotes
           </h1>
           <p className="text-slate-600 text-sm mt-1">
-            Review live quotes prepared by your dedicated Sovereign broker, inspect route maps, confirm bookings, and download PDF dossiers.
+            Review quotes prepared for your mission, inspect route maps, confirm operator-backed bookings, and download PDF dossiers.
           </p>
         </div>
 

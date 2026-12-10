@@ -282,6 +282,14 @@ class RegisterRequest(BaseModel):
     company_name: Optional[str] = None
     phone: Optional[str] = None
 
+class PasswordResetRequest(BaseModel):
+    email: str
+
+class PasswordResetConfirm(BaseModel):
+    email: str
+    otp_code: str
+    new_password: str
+
 class QuoteCalculationRequest(BaseModel):
     origin_airport_id: int
     destination_airport_id: int
@@ -544,6 +552,100 @@ def register(req: RegisterRequest, response: Response = None):
             "company_name": req.company_name
         }
     }
+
+@app.post("/api/auth/password-reset/request")
+def request_password_reset(req: PasswordResetRequest, request: Request = None):
+    ip = client_ip(request)
+    if is_rate_limited(otp_request_attempts, ip, 5, 60 * 60):
+        raise HTTPException(status_code=429, detail="Too many reset requests. Please try again later.")
+
+    if os.getenv("SOVEREIGN_ENV", "development").lower() == "production" and (
+        not os.getenv("SMTP_USER", "").strip() or not os.getenv("SMTP_PASS", "").strip()
+    ):
+        raise HTTPException(status_code=503, detail="Password reset delivery is not configured.")
+
+    email = req.email.lower().strip()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address")
+
+    conn = get_db()
+    user = conn.execute("SELECT user_id, full_name FROM users WHERE email = ?", (email,)).fetchone()
+    if user:
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        otp_hash = hash_otp_code(email, otp_code)
+        expires_at = int(time.time()) + 600
+        conn.execute("UPDATE email_otps SET used = 1 WHERE email = ? AND used = 0", (email,))
+        conn.execute(
+            "INSERT INTO email_otps (email, otp_hash, expires_at) VALUES (?, ?, ?)",
+            (email, otp_hash, expires_at),
+        )
+        conn.commit()
+        conn.close()
+        try:
+            delivery = send_otp_email(email, otp_code, user["full_name"])
+            delivery_mode = delivery["delivery_mode"]
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to send password reset email: {exc}")
+    else:
+        conn.close()
+        delivery_mode = "hidden"
+
+    return {
+        "message": "If an account exists for this email, a 6-digit password reset code will be sent.",
+        "delivery_mode": delivery_mode,
+        "expires_in_seconds": 600,
+    }
+
+
+@app.post("/api/auth/password-reset/confirm")
+def confirm_password_reset(req: PasswordResetConfirm):
+    email = req.email.lower().strip()
+    otp_code = req.otp_code.strip()
+    errors = validate_password(req.new_password)
+    if errors:
+        raise HTTPException(status_code=400, detail=f"Password must contain: {', '.join(errors)}")
+    if not otp_code or len(otp_code) != 6 or not otp_code.isdigit():
+        raise HTTPException(status_code=400, detail="Enter the 6-digit password reset code")
+
+    conn = get_db()
+    user = conn.execute("SELECT user_id FROM users WHERE email = ?", (email,)).fetchone()
+    otp_row = conn.execute(
+        """
+        SELECT * FROM email_otps
+        WHERE email = ? AND used = 0
+        ORDER BY otp_id DESC
+        LIMIT 1
+        """,
+        (email,),
+    ).fetchone()
+
+    if not user or not otp_row:
+        conn.close()
+        raise HTTPException(status_code=400, detail="No active reset code found. Please request a new code.")
+    if int(time.time()) > otp_row["expires_at"]:
+        conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+        conn.commit()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Reset code has expired. Please request a new one.")
+    if otp_row["attempts"] >= 5:
+        conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+        conn.commit()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Too many failed attempts. Please request a new code.")
+
+    expected_hash = hash_otp_code(email, otp_code)
+    if not hmac.compare_digest(expected_hash, otp_row["otp_hash"]):
+        conn.execute("UPDATE email_otps SET attempts = attempts + 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+        conn.commit()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid reset code.")
+
+    conn.execute("UPDATE email_otps SET used = 1 WHERE otp_id = ?", (otp_row["otp_id"],))
+    conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", (hash_password(req.new_password), user["user_id"]))
+    conn.commit()
+    conn.close()
+    clear_failed_logins(email)
+    return {"message": "Password reset successfully. You can now sign in."}
 
 @app.post("/api/auth/logout")
 def logout(response: Response):

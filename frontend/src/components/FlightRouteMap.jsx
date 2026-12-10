@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, CircleMarker, useMap, ZoomControl } from 'react-leaflet';
 import L from 'leaflet';
-import { Layers, Plane } from 'lucide-react';
 
 // Map tile themes (all 100% free, public, keyless & vibrant)
 const MAP_THEMES = {
@@ -68,18 +67,15 @@ const createAirportIcon = (code, city, type = 'origin') => {
   const isStop = type === 'stop';
 
   let borderColor = '#38BDF8'; // Sky Blue
-  let bgColor = '#0284C7';
   let badgeText = 'DEP';
   let badgeColor = '#0369A1';
 
   if (!isOrigin && !isStop) {
     borderColor = '#10B981'; // Emerald Green
-    bgColor = '#059669';
     badgeText = 'ARR';
     badgeColor = '#047857';
   } else if (isStop) {
     borderColor = '#F59E0B'; // Amber Orange
-    bgColor = '#D97706';
     badgeText = 'STOP';
     badgeColor = '#B45309';
   }
@@ -193,7 +189,7 @@ function MapAutoBounds({ bounds }) {
 
 export default function FlightRouteMap({ origin, destination, fuelStops = [], distanceNm = 0, flightTimeHours = 0 }) {
   const hasRoute = origin && destination && origin.latitude && destination.latitude;
-  const [selectedTheme, setSelectedTheme] = useState('satellite');
+  const [selectedTheme, setSelectedTheme] = useState('osm');
 
   // Real-time calculation if distance isn't passed from external quotes yet
   const computedDist = useMemo(() => {
@@ -329,6 +325,11 @@ export default function FlightRouteMap({ origin, destination, fuelStops = [], di
           url={currentTile.url}
           maxZoom={18}
           noWrap={true}
+          eventHandlers={{
+            tileerror: () => {
+              if (selectedTheme !== 'osm') setSelectedTheme('osm');
+            }
+          }}
         />
 
         {hasRoute && (

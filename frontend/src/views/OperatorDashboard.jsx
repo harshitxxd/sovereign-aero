@@ -128,7 +128,7 @@ export default function OperatorDashboard({ currency = "USD" }) {
         notes: elNotes
       });
       setShowPostEmptyLeg(false);
-      setActionSuccess("Empty-leg deal published live to marketplace!");
+      setActionSuccess("Empty-leg deal published to the marketplace!");
       loadData();
     } catch (err) {
       setActionError("Failed to publish empty leg: " + err.message);

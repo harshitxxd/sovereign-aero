@@ -29,6 +29,8 @@ def send_otp_email(recipient_email: str, otp_code: str, full_name: Optional[str]
     safe_greeting_name = html.escape(greeting_name)
 
     if not smtp_user or not smtp_pass:
+        if os.getenv("SOVEREIGN_ENV", "development").lower() == "production":
+            raise RuntimeError("SMTP settings are required for production OTP delivery")
         print(f"\n[SOVEREIGN AERO DEV OTP] To: {recipient_email} | Verification Code: {otp_code}\n")
         return {
             "sent": False,

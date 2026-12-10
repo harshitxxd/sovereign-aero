@@ -141,9 +141,9 @@ export default function EmptyLegsView({ currency = "USD", currentUser = null, on
               <CheckCircle className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="font-luxury font-bold text-slate-900 text-xl">Empty Leg Confirmed &amp; Locked!</h3>
+              <h3 className="font-luxury font-bold text-slate-900 text-xl">Empty Leg Reservation Submitted</h3>
               <p className="text-slate-600 text-xs">
-                Deal #{bookedDeal.empty_leg_id} ({bookedDeal.origin_city} → {bookedDeal.dest_city}) reserved on {bookedDeal.aircraft_model} for{' '}
+                Deal #{bookedDeal.empty_leg_id} ({bookedDeal.origin_city} → {bookedDeal.dest_city}) requested on {bookedDeal.aircraft_model} at{' '}
                 <strong className="text-slate-900">{formatMoney(bookedDeal.discount_price, currency)}</strong>.
               </p>
             </div>

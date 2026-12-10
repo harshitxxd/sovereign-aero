@@ -176,7 +176,7 @@ export default function HomeSearchView({
   const handleBookMission = async (option) => {
     if (!currentUser) {
       if (onOpenAuth) {
-        onOpenAuth(`Sign in or create a Client account to book ${option.aircraft.model}.`);
+        onOpenAuth(`Sign in or create a Client account to request ${option.aircraft.model}.`);
       }
       return;
     }
@@ -247,10 +247,10 @@ export default function HomeSearchView({
             </div>
             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-luxury font-bold text-slate-900 leading-[1.08]">
               Precision Private Jet Charter,{' '}
-              <span className="gold-accent-text">Booked in Seconds</span>
+              <span className="gold-accent-text">Priced Instantly</span>
             </h1>
             <p className="mt-3 text-slate-600 text-sm leading-relaxed max-w-xl">
-              Connect directly with verified Part 135 carriers. Compute real-time great-circle routing, transparent margins, and multi-stop refueling hubs.
+              Compare aircraft options with great-circle routing, transparent estimated pricing, and optional refueling hubs. Final availability and carrier acceptance require operator confirmation.
             </p>
           </div>
 
@@ -495,6 +495,7 @@ export default function HomeSearchView({
               <p className="text-slate-600 text-xs">
                 Request #REQ-{bookingSuccess.request_id} for {bookingSuccess.aircraft.model} has been submitted and quoted at{' '}
                 <strong className="text-slate-900">{formatMoney(bookingSuccess.total_price, currency)}</strong>.
+                Final carrier availability and operator confirmation are still required.
               </p>
             </div>
           </div>
@@ -788,7 +789,7 @@ export default function HomeSearchView({
                         <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
                           <div>
                             <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block">
-                              {tripType === 'round-trip' ? 'Round-Trip' : 'Guaranteed Quote'}
+                              {tripType === 'round-trip' ? 'Round-Trip Estimate' : 'Estimated Quote'}
                             </span>
                             <span className="font-luxury font-bold text-xl text-slate-900">
                               {formatMoney(opt.pricing.total_price, currency)}
@@ -816,7 +817,7 @@ export default function HomeSearchView({
                               }}
                               className="px-3.5 py-2 rounded-xl cobalt-btn font-bold text-[11px] uppercase tracking-wider"
                             >
-                              Book
+                              Request
                             </button>
                           </div>
                         </div>
@@ -897,7 +898,7 @@ export default function HomeSearchView({
                 onClick={() => handleBookMission(drawerOption)}
                 className="px-5 py-2.5 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider"
               >
-                {currentUser ? 'Book Mission Now' : 'Sign In to Book'}
+                {currentUser ? 'Submit Mission Request' : 'Sign In to Request'}
               </button>
             </div>
           )
@@ -977,7 +978,7 @@ export default function HomeSearchView({
                 </div>
               )}
               <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900 text-sm">
-                <span>Total Guaranteed Price</span>
+                <span>Estimated Total</span>
                 <span>{formatMoney(drawerOption.pricing.total_price, currency)}</span>
               </div>
             </div>
@@ -1099,7 +1100,7 @@ export default function HomeSearchView({
                           }}
                           className="px-4 py-2 rounded-xl cobalt-btn font-bold text-[11px] uppercase tracking-wider"
                         >
-                          Book This Jet
+                          Request This Jet
                         </button>
                       </td>
                     ))}

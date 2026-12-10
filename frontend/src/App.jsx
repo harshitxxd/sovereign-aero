@@ -176,8 +176,8 @@ export default function App() {
           </div>
 
           <div className="text-center md:text-right text-[11px] text-slate-500">
-            <div>© 2026 Sovereign Aero International Inc.</div>
-            <div className="text-[10px] font-semibold text-gold-600">Certified Aviation Brokerage • FAA &amp; EASA Compliant</div>
+            <div>© 2026 Sovereign Aero. Aviation brokerage platform.</div>
+            <div className="text-[10px] font-semibold text-gold-600">Availability and operator credentials require verification before booking.</div>
           </div>
         </div>
       </footer>
