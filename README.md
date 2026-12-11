@@ -10,7 +10,7 @@ A luxury digital brokerage platform connecting charter clients with aircraft ope
 private-jet-brokerage/
 ├── backend/
 │   ├── auth.py              # JWT token generation, verification & password hashing
-│   ├── database.py          # SQLite schema, indices & database connection
+│   ├── database.py          # SQLite/PostgreSQL schemas and database connection
 │   ├── main.py              # FastAPI REST endpoints & role-based middleware
 │   ├── pdf_generator.py     # Executive ReportLab PDF quote generator
 │   ├── pricing.py           # Haversine distance, flight times, pricing & fuel stop engine
@@ -35,11 +35,11 @@ private-jet-brokerage/
 
 ## 🚀 How to Run Locally
 
-### 1. Backend (FastAPI + SQLite)
+### 1. Backend (FastAPI + SQLite or PostgreSQL)
 ```bash
 cd private-jet-brokerage/backend
 # Install dependencies
-python -m pip install fastapi uvicorn reportlab python-jose passlib bcrypt python-multipart
+python -m pip install -r requirements.txt
 
 # Initialize and seed database
 python seed_data.py
@@ -61,18 +61,25 @@ Set these environment variables before deploying:
 
 ```bash
 SOVEREIGN_JWT_SECRET=<long-random-secret>
+SOVEREIGN_INITIAL_BROKER_PASSWORD=<unique-16+-character-password>
 SOVEREIGN_CORS_ORIGINS=https://your-frontend-domain.example
+SOVEREIGN_ENV=production
+DATABASE_URL=<PostgreSQL connection string>
 
-# Optional: Enable real Email OTP delivery via Gmail App Password (falls back to terminal log if blank)
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your-gmail@gmail.com
-SMTP_PASS=your-16-char-app-password
-SMTP_FROM=your-gmail@gmail.com
+# Brevo SMTP relay (configure in Render Environment; never commit credentials)
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=2525
+SMTP_USER=<Brevo SMTP login>
+SMTP_PASS=<Brevo SMTP key>
+SMTP_FROM=<verified sender address>
 ```
 
 The JWT secret must remain private and be kept stable across backend restarts. Local development uses
-only a clearly marked fallback value.
+only SQLite when `DATABASE_URL` is unset. Production requires PostgreSQL to avoid losing data on
+Render's ephemeral filesystem. The first boot seeds an empty database with the project demo fleet and
+sample records; it will not overwrite a database that already contains airport data. Production seed
+accounts other than the broker receive random inaccessible passwords; the initial broker password is
+read from `SOVEREIGN_INITIAL_BROKER_PASSWORD` and is never logged.
 
 ### 2. Frontend (React + Vite + Tailwind + Leaflet)
 ```bash

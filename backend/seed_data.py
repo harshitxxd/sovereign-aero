@@ -1,7 +1,8 @@
 import json
-import sqlite3
-from pathlib import Path
-from database import get_db, init_db
+import os
+import secrets
+from datetime import datetime
+from database import get_db, init_db, reset_postgres_sequences, uses_postgres
 from auth import hash_password
 
 def seed_database():
@@ -50,6 +51,23 @@ def seed_database():
             "Alpine Air Charter AG", "+41 22 799 4400"
         )
     ]
+    if os.getenv("SOVEREIGN_ENV", "development").lower() == "production":
+        initial_broker_password = os.getenv("SOVEREIGN_INITIAL_BROKER_PASSWORD", "")
+        if len(initial_broker_password) < 16:
+            conn.close()
+            raise RuntimeError(
+                "Set SOVEREIGN_INITIAL_BROKER_PASSWORD to a unique password of at least 16 characters before first production startup."
+            )
+        users = [
+            (
+                *user[:3],
+                hash_password(
+                    initial_broker_password if user[4] == "broker" else secrets.token_urlsafe(32)
+                ),
+                *user[4:],
+            )
+            for user in users
+        ]
     cursor.executemany("""
     INSERT INTO users (user_id, full_name, email, password_hash, role, status, company_name, phone)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -229,6 +247,11 @@ def seed_database():
             "[]", "accepted", "2026-11-08 09:00:00"
         )
     ]
+    if uses_postgres():
+        quotes = [
+            (*quote[:-1], datetime.fromisoformat(quote[-1]))
+            for quote in quotes
+        ]
     cursor.executemany("""
     INSERT INTO quotes (
         quote_id, request_id, aircraft_id, broker_id,
@@ -274,9 +297,34 @@ def seed_database():
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, empty_legs)
 
+    reset_postgres_sequences(conn)
     conn.commit()
     conn.close()
     print("Database seeded with luxury fleet, global airports, roles, requests, quotes, and empty legs!")
+
+
+def seed_database_if_empty():
+    init_db()
+    conn = get_db()
+    table_counts = [
+        conn.execute(f"SELECT COUNT(*) AS count FROM {table}").fetchone()["count"]
+        for table in (
+            "users",
+            "airports",
+            "aircraft",
+            "charter_requests",
+            "quotes",
+            "empty_legs",
+            "email_otps",
+        )
+    ]
+    conn.close()
+    if table_counts[1] > 0:
+        return
+    if any(table_counts):
+        raise RuntimeError("Database contains partial data; refusing to seed or overwrite it.")
+    seed_database()
+
 
 if __name__ == "__main__":
     seed_database()

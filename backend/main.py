@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from psycopg import IntegrityError as PostgresIntegrityError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -215,6 +216,9 @@ def clear_failed_logins(email: str):
 @app.on_event("startup")
 def startup_initialize_database():
     init_db()
+    from seed_data import seed_database_if_empty
+
+    seed_database_if_empty()
 
 # Enable CORS for local Vite frontend and general access
 app.add_middleware(
@@ -514,8 +518,9 @@ def register(req: RegisterRequest, response: Response = None):
     cursor.execute("""
     INSERT INTO users (full_name, email, password_hash, role, status, company_name, phone)
     VALUES (?, ?, ?, ?, ?, ?, ?)
+    RETURNING user_id
     """, (req.full_name, email, hashed, req.role, initial_status, req.company_name, req.phone))
-    user_id = cursor.lastrowid
+    user_id = cursor.fetchone()["user_id"]
     conn.commit()
     conn.close()
 
@@ -770,12 +775,13 @@ def create_aircraft(req: AircraftCreate, user: Optional[dict] = Depends(get_curr
         operator_id, tail_number, model, category, seats, range_nm, speed_knots,
         hourly_rate, home_base_airport_id, baggage_capacity_cuft, amenities, image_url
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING aircraft_id
     """, (
         operator_id, req.tail_number, req.model, req.category, req.seats, req.range_nm,
         req.speed_knots, req.hourly_rate, req.home_base_airport_id, req.baggage_capacity_cuft,
         req.amenities, safe_image_url
     ))
-    new_id = cursor.lastrowid
+    new_id = cursor.fetchone()["aircraft_id"]
     conn.commit()
     conn.close()
     return {"message": "Aircraft registered successfully", "aircraft_id": new_id}
@@ -824,7 +830,7 @@ def delete_aircraft(aircraft_id: int, user: Optional[dict] = Depends(get_current
     try:
         cur = conn.execute("DELETE FROM aircraft WHERE aircraft_id = ?", (aircraft_id,))
         conn.commit()
-    except sqlite3.IntegrityError:
+    except (sqlite3.IntegrityError, PostgresIntegrityError):
         conn.close()
         raise HTTPException(status_code=400, detail="Cannot delete aircraft linked to active quotes or empty legs")
     conn.close()
@@ -1015,11 +1021,12 @@ def create_charter_request(req: CharterRequestCreate, user: Optional[dict] = Dep
         client_id, origin_airport_id, destination_airport_id, departure_at,
         return_at, passenger_count, preferred_category, status, notes
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+    RETURNING request_id
     """, (
         client_id, req.origin_airport_id, req.destination_airport_id, req.departure_at,
         req.return_at, req.passenger_count, req.preferred_category, req.notes
     ))
-    new_request_id = cursor.lastrowid
+    new_request_id = cursor.fetchone()["request_id"]
     conn.commit()
     conn.close()
     return {"message": "Charter request submitted successfully", "request_id": new_request_id}
@@ -1081,23 +1088,25 @@ def instant_book_charter(req: InstantBookRequest, user: Optional[dict] = Depends
         client_id, origin_airport_id, destination_airport_id, departure_at,
         return_at, passenger_count, preferred_category, status, notes
     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'quoted', ?)
+    RETURNING request_id
     """, (
         user["user_id"], req.origin_airport_id, req.destination_airport_id, req.departure_at,
         req.return_at, req.passenger_count, req.preferred_category or ac_row["category"], req.notes
     ))
-    new_request_id = cursor.lastrowid
+    new_request_id = cursor.fetchone()["request_id"]
     cursor.execute("""
     INSERT INTO quotes (
         request_id, aircraft_id, broker_id, distance_nm, flight_time_hours,
         base_price, commission_amount, commission_rate, total_price,
         fuel_stops, status, approved_at
     ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'approved', CURRENT_TIMESTAMP)
+    RETURNING quote_id
     """, (
         new_request_id, req.aircraft_id, total_dist, pricing["flight_time_hours"],
         pricing["base_price"], pricing["commission_amount"], commission_rate,
         pricing["total_price"], json.dumps(fuel_stops)
     ))
-    new_quote_id = cursor.lastrowid
+    new_quote_id = cursor.fetchone()["quote_id"]
     conn.commit()
     conn.close()
     return {
@@ -1209,12 +1218,13 @@ def create_quote(quote: QuoteCreate, user: Optional[dict] = Depends(get_current_
         base_price, commission_amount, commission_rate, total_price,
         fuel_stops, status, approved_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    RETURNING quote_id
     """, (
         quote.request_id, quote.aircraft_id, broker_id, total_dist, pricing["flight_time_hours"],
         pricing["base_price"], pricing["commission_amount"], commission_rate,
         pricing["total_price"], json.dumps(fuel_stops), quote.status
     ))
-    quote_id = cursor.lastrowid
+    quote_id = cursor.fetchone()["quote_id"]
     
     # Auto-update request status to 'quoted'
     conn.execute("UPDATE charter_requests SET status = 'quoted' WHERE request_id = ?", (quote.request_id,))
@@ -1441,11 +1451,12 @@ def create_empty_leg(deal: EmptyLegCreate, user: Optional[dict] = Depends(get_cu
         operator_id, aircraft_id, origin_airport_id, destination_airport_id,
         departure_window, available_seats, regular_price, discount_price, status, notes
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'available', ?)
+    RETURNING empty_leg_id
     """, (
         operator_id, deal.aircraft_id, deal.origin_airport_id, deal.destination_airport_id,
         deal.departure_window, deal.available_seats, deal.regular_price, deal.discount_price, deal.notes
     ))
-    new_id = cursor.lastrowid
+    new_id = cursor.fetchone()["empty_leg_id"]
     conn.commit()
     conn.close()
     return {"message": "Empty-leg deal published successfully", "empty_leg_id": new_id}
@@ -1522,8 +1533,8 @@ def update_user_status(user_id: int, payload: dict, user: Optional[dict] = Depen
 @app.get("/api/public-stats")
 def get_public_stats():
     conn = get_db()
-    total_aircraft = conn.execute("SELECT COUNT(*) FROM aircraft").fetchone()[0]
-    active_empty_legs = conn.execute("SELECT COUNT(*) FROM empty_legs WHERE status = 'available'").fetchone()[0]
+    total_aircraft = conn.execute("SELECT COUNT(*) AS count FROM aircraft").fetchone()["count"]
+    active_empty_legs = conn.execute("SELECT COUNT(*) AS count FROM empty_legs WHERE status = 'available'").fetchone()["count"]
     conn.close()
     return {
         "total_aircraft": total_aircraft,
@@ -1535,13 +1546,13 @@ def get_public_stats():
 def get_dashboard_stats(user: Optional[dict] = Depends(get_current_user)):
     require_roles(user, "broker")
     conn = get_db()
-    total_requests = conn.execute("SELECT COUNT(*) FROM charter_requests").fetchone()[0]
-    pending_requests = conn.execute("SELECT COUNT(*) FROM charter_requests WHERE status = 'pending'").fetchone()[0]
-    confirmed_bookings = conn.execute("SELECT COUNT(*) FROM charter_requests WHERE status = 'confirmed'").fetchone()[0]
-    total_aircraft = conn.execute("SELECT COUNT(*) FROM aircraft").fetchone()[0]
-    active_empty_legs = conn.execute("SELECT COUNT(*) FROM empty_legs WHERE status = 'available'").fetchone()[0]
-    total_revenue = conn.execute("SELECT SUM(total_price) FROM quotes WHERE status IN ('accepted', 'approved')").fetchone()[0] or 0.0
-    total_commission = conn.execute("SELECT SUM(commission_amount) FROM quotes WHERE status IN ('accepted', 'approved')").fetchone()[0] or 0.0
+    total_requests = conn.execute("SELECT COUNT(*) AS count FROM charter_requests").fetchone()["count"]
+    pending_requests = conn.execute("SELECT COUNT(*) AS count FROM charter_requests WHERE status = 'pending'").fetchone()["count"]
+    confirmed_bookings = conn.execute("SELECT COUNT(*) AS count FROM charter_requests WHERE status = 'confirmed'").fetchone()["count"]
+    total_aircraft = conn.execute("SELECT COUNT(*) AS count FROM aircraft").fetchone()["count"]
+    active_empty_legs = conn.execute("SELECT COUNT(*) AS count FROM empty_legs WHERE status = 'available'").fetchone()["count"]
+    total_revenue = conn.execute("SELECT SUM(total_price) AS value FROM quotes WHERE status IN ('accepted', 'approved')").fetchone()["value"] or 0.0
+    total_commission = conn.execute("SELECT SUM(commission_amount) AS value FROM quotes WHERE status IN ('accepted', 'approved')").fetchone()["value"] or 0.0
     conn.close()
 
     return {

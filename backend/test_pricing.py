@@ -1,5 +1,7 @@
 import unittest
 import uuid
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 from fastapi import HTTPException
 from main import send_registration_otp, register, SendOtpRequest, RegisterRequest
@@ -11,7 +13,9 @@ from pricing import (
     find_fuel_stops,
     estimate_co2_metrics
 )
-from database import get_db, init_db
+from database import DatabaseCursor, POSTGRES_SCHEMA, get_db, init_db
+import database
+from seed_data import seed_database_if_empty
 from pdf_generator import generate_charter_quote_pdf
 from auth import hash_password, verify_password, create_access_token, decode_access_token
 
@@ -19,6 +23,48 @@ class TestPrivateJetBrokerageCore(unittest.TestCase):
 
     def setUp(self):
         init_db()
+
+    def test_postgres_adapter_translates_placeholders(self):
+        class FakeCursor:
+            query = None
+            params = None
+
+            def execute(self, query, params):
+                self.query = query
+                self.params = params
+
+        cursor = FakeCursor()
+        DatabaseCursor(cursor, postgres=True).execute(
+            "SELECT * FROM airports WHERE airport_id = ? AND city LIKE ?",
+            (7, "%London%"),
+        )
+        self.assertEqual(
+            cursor.query,
+            "SELECT * FROM airports WHERE airport_id = %s AND city LIKE %s",
+        )
+        self.assertEqual(cursor.params, (7, "%London%"))
+        self.assertIn("SERIAL PRIMARY KEY", POSTGRES_SCHEMA)
+        self.assertNotIn("AUTOINCREMENT", POSTGRES_SCHEMA)
+
+    def test_production_requires_persistent_database_url(self):
+        with patch.dict("os.environ", {"SOVEREIGN_ENV": "production", "DATABASE_URL": ""}):
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL must be set"):
+                get_db()
+
+    def test_empty_database_is_seeded_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(database, "DB_FILE", Path(temp_dir) / "charter.db"):
+                seed_database_if_empty()
+                conn = get_db()
+                airport_count = conn.execute("SELECT COUNT(*) AS count FROM airports").fetchone()["count"]
+                user_count = conn.execute("SELECT COUNT(*) AS count FROM users").fetchone()["count"]
+                conn.close()
+                seed_database_if_empty()
+                conn = get_db()
+                self.assertEqual(conn.execute("SELECT COUNT(*) AS count FROM airports").fetchone()["count"], airport_count)
+                self.assertEqual(conn.execute("SELECT COUNT(*) AS count FROM users").fetchone()["count"], user_count)
+                conn.close()
+                self.assertGreater(airport_count, 30)
 
     def test_haversine_distance_known_routes(self):
         # Route 1: Teterboro (40.8501, -74.0608) to Miami Opa-Locka (25.9070, -80.2784)
