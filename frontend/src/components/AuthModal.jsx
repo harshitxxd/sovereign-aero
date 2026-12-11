@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Lock, X, KeyRound, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { api } from '../api';
+import PasswordInput from './ui/PasswordInput';
+import PasswordChecklist, { getPasswordChecks } from './ui/PasswordChecklist';
 
 export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotice = null }) {
   const [isRegister, setIsRegister] = useState(false);
@@ -9,7 +11,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
   const [resetStep, setResetStep] = useState(1);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('client');
   const [companyName, setCompanyName] = useState('');
@@ -28,11 +32,25 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
 
   if (!isOpen) return null;
 
-  const resetRegisterFlow = () => {
+  const modeKey = isReset ? `reset-${resetStep}` : isRegister ? `register-${registerStep}` : 'login';
+  const registerChecks = getPasswordChecks(password, confirmPassword);
+  const resetChecks = getPasswordChecks(newPassword, confirmNewPassword);
+
+  const isSubmitDisabled =
+    loading ||
+    (isRegister && registerStep === 1 && !registerChecks.allValid) ||
+    (isReset && resetStep === 2 && !resetChecks.allValid);
+
+  const resetRegisterFlow = (clearPasswords = false) => {
     setRegisterStep(1);
     setResetStep(1);
     setOtpCode('');
     setNewPassword('');
+    setConfirmNewPassword('');
+    if (clearPasswords) {
+      setPassword('');
+      setConfirmPassword('');
+    }
     setOtpNotice(null);
     setResendCooldown(0);
     setPendingNotice(null);
@@ -40,6 +58,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
   };
 
   const handleRequestOtp = async () => {
+    if (!registerChecks.allValid) {
+      setError('Please meet all password requirements and confirm both passwords match.');
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
@@ -96,6 +118,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
     }
 
     if (isReset && resetStep === 2) {
+      if (!resetChecks.allValid) {
+        setError('Please meet all password requirements and confirm both passwords match.');
+        return;
+      }
       setLoading(true);
       try {
         const res = await api.confirmPasswordReset({
@@ -103,7 +129,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
           otp_code: otpCode,
           new_password: newPassword,
         });
-        resetRegisterFlow();
+        resetRegisterFlow(true);
         setPendingNotice(res.message);
         setIsReset(false);
       } catch (err) {
@@ -131,15 +157,16 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
           company_name: companyName,
         });
         if (data.pending_verification) {
-          resetRegisterFlow();
+          resetRegisterFlow(true);
           setPendingNotice(data.message || 'Your operator account was created and is pending broker verification.');
           setIsRegister(false);
           return;
         }
-        resetRegisterFlow();
+        resetRegisterFlow(true);
         onAuthSuccess(data.user);
       } else {
         const data = await api.login(email, password);
+        setPassword('');
         onAuthSuccess(data.user);
       }
       onClose();
@@ -154,9 +181,12 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
       <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl relative space-y-5 max-h-[92vh] overflow-y-auto">
         <button
+          type="button"
+          aria-label="Close authentication modal"
           onClick={() => {
-            resetRegisterFlow();
+            resetRegisterFlow(true);
             setIsReset(false);
+            setIsRegister(false);
             onClose();
           }}
           className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 transition"
@@ -261,6 +291,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
               <input
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="user@domain.com"
@@ -276,6 +307,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
                 <input
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="user@domain.com"
@@ -283,18 +315,39 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
                 />
               </div>
 
-              <div>
-                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">Password</label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-                />
-              </div>
+              <PasswordInput
+                key={`${modeKey}-pwd`}
+                id={`auth-${modeKey}-password`}
+                name="password"
+                label="Password"
+                required
+                minLength={isRegister ? 12 : undefined}
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={isRegister ? '••••••••••••' : '••••••••'}
+              />
+
+              {isRegister && (
+                <>
+                  <PasswordInput
+                    key={`${modeKey}-confirm`}
+                    id="auth-register-confirm-password"
+                    name="confirm_password"
+                    label="Confirm Password"
+                    required
+                    minLength={12}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                  />
+                  <PasswordChecklist
+                    password={password}
+                    confirmPassword={confirmPassword}
+                  />
+                </>
+              )}
             </>
           )}
 
@@ -317,7 +370,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
               <div className="flex items-center justify-between text-[11px]">
                 <button
                   type="button"
-                  onClick={resetRegisterFlow}
+                  onClick={() => resetRegisterFlow(false)}
                   className="text-slate-500 hover:text-slate-900 flex items-center gap-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Edit Email / Details
@@ -349,22 +402,42 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
                   className="w-full bg-slate-50 border border-blue-300 rounded-xl p-3 text-center font-mono text-xl tracking-[0.4em] text-slate-900 focus:outline-none focus:border-blue-600"
                 />
               </div>
-              <div>
-                <label className="block text-slate-600 font-semibold uppercase tracking-wider mb-1">New Password</label>
-                <input
-                  type="password"
-                  required
-                  minLength={12}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-                />
-              </div>
+
+              <PasswordInput
+                key={`${modeKey}-new-pwd`}
+                id="auth-reset-new-password"
+                name="new_password"
+                label="New Password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="••••••••••••"
+              />
+
+              <PasswordInput
+                key={`${modeKey}-confirm-new`}
+                id="auth-reset-confirm-password"
+                name="confirm_new_password"
+                label="Confirm New Password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                placeholder="••••••••••••"
+              />
+
+              <PasswordChecklist
+                password={newPassword}
+                confirmPassword={confirmNewPassword}
+              />
+
               <div className="flex items-center justify-between text-[11px]">
                 <button
                   type="button"
-                  onClick={resetRegisterFlow}
+                  onClick={() => resetRegisterFlow(true)}
                   className="text-slate-500 hover:text-slate-900"
                 >
                   Use a different email
@@ -383,8 +456,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
 
           <button
             type="submit"
-            disabled={loading}
-            className="w-full py-3 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider disabled:opacity-50"
+            disabled={isSubmitDisabled}
+            className="w-full py-3 rounded-xl cobalt-btn font-bold text-xs uppercase tracking-wider disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading
               ? "Processing..."
@@ -405,8 +478,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
             <button
               type="button"
               onClick={() => {
-                setIsReset(true);
-                resetRegisterFlow();
+                resetRegisterFlow(true);
                 setIsReset(true);
               }}
               className="block w-full text-slate-500 hover:text-blue-700"
@@ -417,7 +489,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, contextNotic
           <button
             type="button"
             onClick={() => {
-              resetRegisterFlow();
+              resetRegisterFlow(true);
               if (isReset) {
                 setIsReset(false);
                 setIsRegister(false);
